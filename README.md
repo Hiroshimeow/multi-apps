@@ -27,9 +27,10 @@ Khi launcher mở lại, nó đọc runtime registry và reconnect tới các su
 
 Tray hiển thị trạng thái đã khôi phục ngay khi khởi động, không cần thao tác reload thủ công.
 
-### Stop và Stop All Apps
+### Stop, Stop từng instance (`multi_run: true`) và Stop All Apps
 
-- **Stop** là thao tác chủ động cho một app. Lệnh stop chạy trong background command worker nên Qt UI vẫn phản hồi.
+- **Stop** là thao tác chủ động cho một app hoặc một instance đang chạy. Lệnh stop chạy trong background command worker nên Qt UI vẫn phản hồi.
+- Khi một app có `multi_run: true` và đang chạy nhiều instance cùng lúc, **dashboard tự động tách mỗi instance đang chạy thành một dòng riêng biệt** (`<Tên app> #1`, `<Tên app> #2`, ...) với `PID`, `uptime`, `O.Logs`, `E.Logs` và nút **Stop** độc lập. Nhấn **Stop** trên dòng nào sẽ chỉ tắt đúng `run_id` của dòng đó mà không ảnh hưởng tới các instance khác đang chạy của cùng ứng dụng.
 - **Stop All Apps** gửi từng app vào cùng worker, loại bỏ request trùng theo app ID và không block GUI thread.
 - Stop thử graceful shutdown trước, chờ tối đa `close_timeout`, sau đó force-close complete process tree nếu cần.
 - Supervisor xác minh PID cùng process creation time; không kill process chỉ dựa trên PID.
@@ -114,7 +115,7 @@ uv run main.py --repo E:/python_project --port 8000
 | `args` | `[]` | Chuỗi hoặc danh sách fragment nối nguyên văn vào command. Dùng field này cho flag/option/positional argument; không có field `params`. |
 | `enabled` | `true` | Cho phép app xuất hiện và được điều khiển. |
 | `auto_start` | `false` | Tự Start một lần sau reconciliation nếu không có run active/orphaned. |
-| `multi_run` | giá trị global | Cho phép các thao tác Start chủ động tạo nhiều run. |
+| `multi_run` | giá trị global | Cho phép các thao tác Start chủ động tạo nhiều run và tách dòng riêng trên dashboard khi có nhiều instance đang chạy. |
 | `environment` | giá trị global | `app`: environment sạch theo repo/working directory; `launcher`: kế thừa environment của multi-run-apps. |
 | `args_edit` | `false` | Mở argument editor chỉ khi Start thủ công từ tray GUI. |
 | `close_timeout` | `5.0` giây | Thời gian graceful Stop trước khi force-close complete tree. Phải lớn hơn 0. |
@@ -143,7 +144,7 @@ Windows Task Manager không cho một launcher generic đổi image name của i
 
 ## Thao tác trong tray
 
-Chuột phải icon tray mở `TrayPanelWindow`, một cửa sổ Qt độc lập thay vì nhét widget tương tác vào `QMenu`. Tray panel được đặt sát mép phải của usable screen đang chứa tray icon.
+Chuột phải icon tray mở `TrayPanelWindow`, một cửa sổ Qt độc lập thay vì nhét widget tương tác vào `QMenu`. Tray panel được đặt sát mép phải của usable screen đang chứa tray icon, với các nút trên từng dòng và thanh tác vụ dưới cùng được bố trí gọn gàng trên một hàng ngang.
 
 - nhấp trái tên app để mở working directory của app;
 - nhấp phải tên app, phím Menu hoặc `Shift+F10` mở popup riêng có **Run with terminal** và **Open terminal here**;
@@ -204,7 +205,7 @@ Khi `args_edit: true`, nút **Start** trong tray GUI mở argument editor:
 
 `args_edit` không xuất hiện trong auto-start, CLI hoặc TUI. Các đường chạy đó dùng trực tiếp YAML `args`.
 
-Với `multi_run: false`, launcher kiểm tra trạng thái trước khi mở editor. App đang `Starting`, `Running`, `Stopping` hoặc `Orphaned` sẽ không mở dialog. Với `multi_run: true`, mỗi Start thủ công có thể tạo run riêng với args và log riêng.
+Với `multi_run: false`, launcher kiểm tra trạng thái trước khi mở editor. App đang `Starting`, `Running`, `Stopping` hoặc `Orphaned` sẽ không mở dialog. Với `multi_run: true`, mỗi Start thủ công có thể tạo run riêng với args, dòng hiển thị trên dashboard và log riêng.
 
 ## Command và shell
 
@@ -247,7 +248,7 @@ logs/<app_id>/<run_id>.out.log
 logs/<app_id>/<run_id>.err.log
 ```
 
-Supervisor giữ log handles, vì vậy log tiếp tục được ghi khi launcher Restart, Exit hoặc crash. Tray dùng run active mới nhất làm log target; khi không còn run active, nó dùng historical run mới nhất.
+Supervisor giữ log handles, vì vậy log tiếp tục được ghi khi launcher Restart, Exit hoặc crash. Tray dùng đúng `run_id` của dòng instance đang chọn (hoặc run active/historical mới nhất) làm log target. `BoundedLogReader` duy trì bộ nhớ đệm LRU đa mục giúp chuyển đổi qua lại giữa `stdout`/`stderr` và giữa nhiều instance `multi_run` tức thì mà không cần đọc lại đĩa khi file không đổi.
 
 ## Inline live logs
 
@@ -311,8 +312,11 @@ Linux/CLI:
 ```bash
 ./run.sh
 uv run python cli.py list
+uv run python cli.py status
 uv run python cli.py start "Tên ứng dụng"
 uv run python cli.py stop "Tên ứng dụng"
+uv run python cli.py stop "Tên ứng dụng" --run-id <run_id>
+uv run python cli.py cleanup --keep 50
 ```
 
 Launcher dùng `.runtime/launcher.lock` để ngăn hai launcher hoạt động đồng thời.

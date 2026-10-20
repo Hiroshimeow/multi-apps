@@ -114,7 +114,9 @@ class InlineLogResponsivenessTests(unittest.TestCase):
         self.panel.queue_snapshot(snapshot(("one",), size=4), reset_bottom=True)
         self.panel.queue_snapshot(snapshot(("two",), size=8))
         self.panel.queue_snapshot(snapshot(("latest",), size=12))
-        QApplication.processEvents()
+        deadline = time.monotonic() + 0.5
+        while not calls and time.monotonic() < deadline:
+            QTest.qWait(5)
 
         self.assertEqual(calls, [(('latest',), False, False)])
         self.assertEqual(self.panel.log_view.toPlainText(), "latest")

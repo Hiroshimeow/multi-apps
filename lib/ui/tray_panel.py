@@ -3,6 +3,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QRect, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -47,14 +48,18 @@ def compute_tray_panel_rect(
 
 
 class TrayActionButton(QPushButton):
-    """Compact left-aligned action used at the bottom of the tray panel."""
+    """Compact toolbar action button used in the bottom bar of the tray panel."""
 
     def __init__(self, text: str, parent=None):
         super().__init__(text, parent)
         self.setFlat(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setStyleSheet("text-align: left; padding: 5px 8px;")
+        self.setFixedHeight(26)
+        self.setStyleSheet(
+            "QPushButton { text-align: center; padding: 3px 8px; border-radius: 4px; font-weight: 500; }"
+            "QPushButton:hover { background-color: rgba(128, 128, 128, 0.16); }"
+        )
 
 
 class TrayPanelWindow(QFrame):
@@ -67,16 +72,20 @@ class TrayPanelWindow(QFrame):
             | Qt.WindowType.WindowStaysOnTopHint
         )
         super().__init__(parent, flags)
+        self._base_title = str(title)
         self.setObjectName("trayPanelWindow")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setMinimumWidth(520)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(4, 4, 4, 4)
-        root.setSpacing(0)
+        root.setContentsMargins(6, 5, 6, 5)
+        root.setSpacing(2)
 
-        self.header = QLabel(title, self)
-        self.header.setContentsMargins(4, 3, 4, 5)
+        self.header = QLabel(self._base_title, self)
+        header_font = self.header.font()
+        header_font.setBold(True)
+        self.header.setFont(header_font)
+        self.header.setContentsMargins(4, 2, 4, 4)
         root.addWidget(self.header)
 
         self.rows_scroll = QScrollArea(self)
@@ -91,15 +100,26 @@ class TrayPanelWindow(QFrame):
         self.rows_container = QWidget(self.rows_scroll)
         self.rows_layout = QVBoxLayout(self.rows_container)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
-        self.rows_layout.setSpacing(0)
+        self.rows_layout.setSpacing(1)
         self.rows_scroll.setWidget(self.rows_container)
         root.addWidget(self.rows_scroll, 1)
 
         self.actions_container = QWidget(self)
-        self.actions_layout = QVBoxLayout(self.actions_container)
-        self.actions_layout.setContentsMargins(0, 4, 0, 0)
-        self.actions_layout.setSpacing(0)
+        self.actions_layout = QHBoxLayout(self.actions_container)
+        self.actions_layout.setContentsMargins(2, 4, 2, 1)
+        self.actions_layout.setSpacing(4)
         root.addWidget(self.actions_container)
+
+    def update_header_summary(self, active_apps: int = 0, active_instances: int = 0):
+        if active_instances > 0:
+            if active_instances != active_apps:
+                self.header.setText(
+                    f"{self._base_title}  •  {active_apps} active ({active_instances} instances)"
+                )
+            else:
+                self.header.setText(f"{self._base_title}  •  {active_apps} running")
+        else:
+            self.header.setText(self._base_title)
 
     @staticmethod
     def _clear_layout(layout, *, delete_widgets=False):
@@ -115,12 +135,12 @@ class TrayPanelWindow(QFrame):
 
     def set_rows(self, rows):
         self._clear_layout(self.rows_layout, delete_widgets=True)
-        width = self.minimumWidth()
+        width = 520
         for row in rows:
             self.rows_layout.addWidget(row)
             width = max(width, row.minimumWidth(), row.sizeHint().width())
         self.rows_layout.addStretch(1)
-        self.setMinimumWidth(width + 8)
+        self.setMinimumWidth(width + 12)
         self.rows_container.adjustSize()
         self.updateGeometry()
 

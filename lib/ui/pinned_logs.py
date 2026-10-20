@@ -305,11 +305,7 @@ def compute_pinned_log_rects(
     tray_rect: QRect,
     available: QRect,
 ):
-    """Tile pinned logs above the tray anchor without overlap.
-
-    The grid grows leftward and upward. Width and height shrink only as much as
-    needed, never below the renderer emergency height.
-    """
+    """Tile pinned logs above the tray anchor without overlap."""
     count = max(0, int(count))
     if count == 0:
         return ()
@@ -429,7 +425,9 @@ class PinnedLogManager(QObject):
             existing.window.raise_()
             return existing.window
         window = PinnedLogWindow()
-        source_name = getattr(target.manager, "name", target.app_id)
+        source_name = getattr(target, "display_name", None) or getattr(
+            target.manager, "name", target.app_id
+        )
         window.panel.set_source_name(source_name)
         window.set_source_title(source_name, stream)
         window.panel.configure_controls(
@@ -474,8 +472,9 @@ class PinnedLogManager(QObject):
         return True
 
     def _save_preference(self, session):
+        pref_id = getattr(session.target, "preference_app_id", session.target.app_id)
         self.preference_store.save(
-            session.target.app_id,
+            pref_id,
             LogPanelPreference(
                 line_count=session.window.panel.line_count.value(),
                 filter_expression=session.window.panel.filter_edit.text(),

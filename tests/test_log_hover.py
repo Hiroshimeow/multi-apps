@@ -161,6 +161,11 @@ class FakeManager:
 
 
 class LogHoverControllerTests(unittest.TestCase):
+    def test_instance_preference_key_keeps_colon_in_app_id(self):
+        target = LogTarget("team:worker:run-001", FakeManager("team:worker", {}))
+
+        self.assertEqual(target.preference_app_id, "team:worker")
+
     def test_target_switch_keeps_current_text_until_new_snapshot_arrives(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

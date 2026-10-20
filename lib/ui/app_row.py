@@ -12,6 +12,18 @@ from PyQt6.QtWidgets import (
 
 from .log_hover import LogTarget
 
+_START_BTN_STYLE = (
+    "QPushButton { padding: 1px 6px; border-radius: 4px; font-weight: 600; }"
+    "QPushButton:enabled { color: #1b5e20; }"
+)
+_STOP_BTN_STYLE = (
+    "QPushButton { padding: 1px 6px; border-radius: 4px; font-weight: 600; }"
+    "QPushButton:enabled { color: #b71c1c; }"
+)
+_LOG_BTN_STYLE = (
+    "QPushButton { padding: 1px 6px; border-radius: 4px; }"
+)
+
 
 class AppNameLabel(QLabel):
     """Clickable app label that opens the configured working directory."""
@@ -22,6 +34,7 @@ class AppNameLabel(QLabel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -71,7 +84,7 @@ class HoverLogButton(QPushButton):
 
 
 class AppControlWidget(QWidget):
-    """Presenter-only app row; the tray coordinator owns status refreshes."""
+    """Presenter-only app/instance row; the tray coordinator owns status refreshes."""
 
     context_requested = pyqtSignal(object, object)
     refresh_requested = pyqtSignal(str)
@@ -89,9 +102,28 @@ class AppControlWidget(QWidget):
         self.result_notifier = result_notifier
         self.log_controller = log_controller
         self.lifecycle_controller = lifecycle_controller
-        self.log_target = LogTarget(manager.app_id, manager)
+        run_id = getattr(manager, "run_id", None)
+        self.run_id = run_id if isinstance(run_id, str) and run_id else None
+        instance_index = getattr(manager, "instance_index", None)
+        self.instance_index = (
+            instance_index
+            if type(instance_index) is int and instance_index > 0
+            else None
+        )
+        target_id = (
+            f"{manager.app_id}:{self.run_id}"
+            if self.run_id
+            else str(manager.app_id)
+        )
+        self.target_id = target_id
+        self.log_target = LogTarget(target_id, manager)
         self._shutdown = False
-        self._status_info = {"status": "STOPPED", "instances": 0}
+        initial_status = getattr(manager, "instance_status", None)
+        self._status_info = dict(
+            initial_status
+            if isinstance(initial_status, dict)
+            else {"status": "STOPPED", "instances": 0}
+        )
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -99,8 +131,9 @@ class AppControlWidget(QWidget):
 
         self.top_row = QWidget(self)
         layout = QHBoxLayout(self.top_row)
-        layout.setContentsMargins(10, 5, 10, 5)
-        layout.setSpacing(10)
+        left_margin = 18 if (self.instance_index or 0) > 1 else 8
+        layout.setContentsMargins(left_margin, 3, 8, 3)
+        layout.setSpacing(4)
 
         self.name_container = QWidget(self.top_row)
         self.name_container.setSizePolicy(
@@ -109,17 +142,25 @@ class AppControlWidget(QWidget):
         )
         name_layout = QVBoxLayout(self.name_container)
         name_layout.setContentsMargins(0, 0, 0, 0)
-        name_layout.setSpacing(1)
+        name_layout.setSpacing(0)
 
-        self.lbl_name = AppNameLabel(manager.name)
+        display_name = getattr(manager, "display_name", None)
+        if not isinstance(display_name, str) or not display_name:
+            display_name = manager.name
+        self.lbl_name = AppNameLabel(display_name)
         self.lbl_name.setTextFormat(Qt.TextFormat.PlainText)
         name_font = self.lbl_name.font()
         name_font.setBold(True)
         self.lbl_name.setFont(name_font)
         self.lbl_name.left_clicked.connect(self.on_name_clicked)
         self.lbl_name.context_requested.connect(self._context_requested)
+        instance_hint = (
+            f" (Instance #{self.instance_index} • {self.run_id[:8]})"
+            if self.run_id and self.instance_index
+            else ""
+        )
         self.lbl_name.setToolTip(
-            f"{manager.name}\n"
+            f"{manager.name}{instance_hint}\n"
             "Left-click to open the application working directory.\n"
             "Right-click, Menu, or Shift+F10 to open app actions."
         )
@@ -140,23 +181,39 @@ class AppControlWidget(QWidget):
         name_layout.addWidget(self.lbl_pid)
 
         self.lbl_status = QLabel()
+        self.lbl_status.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         timestamp_width = self.lbl_status.fontMetrics().horizontalAdvance(
             "2000-00-00 00:00:00"
         )
-        self.lbl_status.setMinimumWidth(timestamp_width + 8)
+        self.lbl_status.setMinimumWidth(timestamp_width + 6)
+        self.lbl_status.setContentsMargins(2, 0, 4, 0)
 
         self.btn_start = QPushButton("Start")
-        self.btn_start.setToolTip(f"Start {manager.name}")
+        self.btn_start.setToolTip(
+            f"Start a new instance of {manager.name}"
+            if manager.app_config.get("multi_run", False)
+            else f"Start {manager.name}"
+        )
+        self.btn_start.setStyleSheet(_START_BTN_STYLE)
         self.btn_start.clicked.connect(self.on_start)
 
+        stop_target_label = (
+            f"{manager.name} #{self.instance_index}"
+            if self.instance_index
+            else manager.name
+        )
         self.btn_stop = QPushButton("Stop")
-        self.btn_stop.setToolTip(f"Stop {manager.name}")
+        self.btn_stop.setToolTip(f"Stop {stop_target_label}")
+        self.btn_stop.setStyleSheet(_STOP_BTN_STYLE)
         self.btn_stop.clicked.connect(self.on_stop)
 
         self.btn_ologs = HoverLogButton("O.Logs")
         self.btn_ologs.setToolTip(
             "Click to view output log; right-click to open the physical file"
         )
+        self.btn_ologs.setStyleSheet(_LOG_BTN_STYLE)
         if self.log_controller is not None:
             self.btn_ologs.clicked.connect(
                 lambda: self.log_controller.open_target(self.log_target, "stdout")
@@ -169,6 +226,7 @@ class AppControlWidget(QWidget):
         self.btn_elogs.setToolTip(
             "Click to view error log; right-click to open the physical file"
         )
+        self.btn_elogs.setStyleSheet(_LOG_BTN_STYLE)
         if self.log_controller is not None:
             self.btn_elogs.clicked.connect(
                 lambda: self.log_controller.open_target(self.log_target, "stderr")
@@ -203,7 +261,7 @@ class AppControlWidget(QWidget):
             self.lifecycle_controller.pending_changed.connect(self._pending_changed)
 
         root_layout.activate()
-        self.setMinimumWidth(max(self.top_row.sizeHint().width(), 520))
+        self.setMinimumWidth(max(self.top_row.sizeHint().width(), 500))
 
         self.apply_status(self._status_info)
 
@@ -222,8 +280,11 @@ class AppControlWidget(QWidget):
     def _context_requested(self, global_pos):
         self.context_requested.emit(self.manager, global_pos)
 
-    def _pending_changed(self, app_id, _pending):
-        if str(app_id) == str(self.manager.app_id):
+    def _pending_changed(self, pending_key, _pending):
+        key_str = str(pending_key)
+        app_id = str(self.manager.app_id)
+        target_id = getattr(self, "target_id", app_id)
+        if key_str in {app_id, target_id}:
             self.update_ui()
 
     def shutdown(self):
@@ -250,13 +311,18 @@ class AppControlWidget(QWidget):
                 self.lifecycle_controller.pending_changed.disconnect(self._pending_changed)
             except (TypeError, RuntimeError):
                 pass
+
     @staticmethod
     def _fit_button_to_caption(button):
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFixedHeight(max(24, min(26, button.sizeHint().height())))
         text_width = button.fontMetrics().horizontalAdvance(button.text()) + 24
         button.setMinimumWidth(max(button.sizeHint().width(), text_width))
 
     def apply_status(self, status_info):
         self._status_info = dict(status_info or {"status": "STOPPED", "instances": 0})
+        if hasattr(self.manager, "instance_status") and getattr(self, "run_id", None):
+            self.manager.instance_status = self._status_info
         self.update_ui()
 
     def update_ui(self, status_info=None):
@@ -279,9 +345,10 @@ class AppControlWidget(QWidget):
 
         multi_run = self.manager.app_config.get("multi_run", False)
         lifecycle_controller = getattr(self, "lifecycle_controller", None)
+        target_id = getattr(self, "target_id", self.manager.app_id)
         pending = (
             lifecycle_controller is not None
-            and lifecycle_controller.is_pending(self.manager.app_id)
+            and lifecycle_controller.is_pending(target_id, app_id=self.manager.app_id)
         )
         if pending:
             self.lbl_status.setText("Stopping...")
@@ -301,10 +368,30 @@ class AppControlWidget(QWidget):
 
     def on_stop(self):
         lifecycle_controller = getattr(self, "lifecycle_controller", None)
+        run_id = getattr(self, "run_id", None)
+        if (
+            run_id is None
+            and self.manager.app_config.get("multi_run", False)
+            and isinstance(getattr(self, "_status_info", None), dict)
+        ):
+            candidate = self._status_info.get("run_id")
+            if candidate and self._status_info.get("status") in {
+                "STARTING",
+                "RUNNING",
+                "STOPPING",
+            }:
+                run_id = str(candidate)
+
         if lifecycle_controller is not None:
-            lifecycle_controller.request_stop(self.manager)
+            if run_id is not None and getattr(self.manager, "run_id", None) is None:
+                lifecycle_controller.request_stop(self.manager, run_id=run_id)
+            else:
+                lifecycle_controller.request_stop(self.manager)
         else:
-            self.manager.stop_all()
+            if run_id is not None and hasattr(self.manager, "stop_run"):
+                self.manager.stop_run(run_id)
+            else:
+                self.manager.stop_all()
         self.refresh_requested.emit(str(self.manager.app_id))
 
     def _notify_result(self, result):

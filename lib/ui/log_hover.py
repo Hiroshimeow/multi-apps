@@ -20,6 +20,20 @@ class LogTarget:
     app_id: str
     manager: object
 
+    @property
+    def preference_app_id(self) -> str:
+        mgr_app_id = getattr(self.manager, "app_id", None)
+        if isinstance(mgr_app_id, str) and mgr_app_id:
+            return mgr_app_id
+        return str(self.app_id)
+
+    @property
+    def display_name(self) -> str:
+        disp = getattr(self.manager, "display_name", None)
+        if isinstance(disp, str) and disp:
+            return disp
+        return str(getattr(self.manager, "name", self.app_id))
+
 
 @dataclass(frozen=True, slots=True)
 class _ReadRequest:
@@ -254,12 +268,13 @@ class LogHoverController(QObject):
 
         target_changed = target is not self.current_target
         preference_ready = True
+        pref_key = target.preference_app_id
         if target_changed:
             async_loader = getattr(self.preference_store, "load_with_status", None)
             if callable(async_loader):
-                preference, preference_ready = async_loader(target.app_id)
+                preference, preference_ready = async_loader(pref_key)
             else:
-                preference = self.preference_store.load(target.app_id)
+                preference = self.preference_store.load(pref_key)
             self.panel.configure_controls(
                 line_count=preference.line_count,
                 filter_expression=preference.filter_expression,
@@ -268,7 +283,7 @@ class LogHoverController(QObject):
         else:
             self.panel.prepare_stream(stream)
 
-        self.panel.set_source_name(getattr(target.manager, "name", target.app_id))
+        self.panel.set_source_name(target.display_name)
         self.panel.set_pin_state(self.is_pinned(target, stream))
         self.current_target = target
         self.current_stream = stream
@@ -393,7 +408,7 @@ class LogHoverController(QObject):
             self._shutdown
             or self.current_target is None
             or self.current_stream is None
-            or str(self.current_target.app_id) != str(app_id)
+            or str(self.current_target.preference_app_id) != str(app_id)
         ):
             return
         async_loader = getattr(self.preference_store, "load_with_status", None)
@@ -415,7 +430,7 @@ class LogHoverController(QObject):
         if self.current_target is None or self.current_stream is None:
             return False
         return self.preference_store.save(
-            self.current_target.app_id,
+            self.current_target.preference_app_id,
             LogPanelPreference(
                 line_count=self.panel.line_count.value(),
                 filter_expression=self.panel.filter_edit.text(),

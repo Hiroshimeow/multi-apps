@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 
 FILTER_WARNING_STANDALONE_BANG = "FILTER_STANDALONE_BANG_IGNORED"
 
@@ -40,10 +41,8 @@ class LogFilterResult:
     excluded_line_count: int
 
 
-def parse_filter_expression(expression: str) -> LogFilterSpec:
-    if not isinstance(expression, str):
-        raise TypeError("expression must be a str")
-
+@lru_cache(maxsize=256)
+def _parse_filter_expression_cached(expression: str) -> LogFilterSpec:
     value = expression.strip()
     if len(value) >= 2 and value.startswith("[") and value.endswith("]"):
         value = value[1:-1]
@@ -78,31 +77,42 @@ def parse_filter_expression(expression: str) -> LogFilterSpec:
     return LogFilterSpec(tuple(positive), tuple(exclusions), warnings)
 
 
+def parse_filter_expression(expression: str) -> LogFilterSpec:
+    if not isinstance(expression, str):
+        raise TypeError("expression must be a str")
+    return _parse_filter_expression_cached(expression)
+
+
 def _highlight_ranges_folded(
     line: str,
     folded_line: str,
     folded_terms: tuple[str, ...],
 ) -> tuple[HighlightRange, ...]:
-    origin_map = None
-    if len(folded_line) != len(line):
-        folded_parts = []
-        origin_map = []
-        for original_index, character in enumerate(line):
-            folded = character.casefold()
-            folded_parts.append(folded)
-            origin_map.extend([original_index] * len(folded))
-        folded_line = "".join(folded_parts)
+    if not folded_terms:
+        return ()
 
+    origin_map = None
     candidates = []
     seen = set()
     for term_index, folded_term in enumerate(folded_terms):
         if not folded_term:
             continue
-        search_from = 0
-        while True:
-            start = folded_line.find(folded_term, search_from)
+        start = folded_line.find(folded_term, 0)
+        if start < 0:
+            continue
+        if origin_map is None and len(folded_line) != len(line):
+            folded_parts = []
+            origin_map = []
+            for original_index, character in enumerate(line):
+                folded = character.casefold()
+                folded_parts.append(folded)
+                origin_map.extend([original_index] * len(folded))
+            folded_line = "".join(folded_parts)
+            start = folded_line.find(folded_term, 0)
             if start < 0:
-                break
+                continue
+
+        while start >= 0:
             end = start + len(folded_term)
             if origin_map is None:
                 candidate = (start, end, term_index)
@@ -115,9 +125,12 @@ def _highlight_ranges_folded(
             if candidate not in seen:
                 seen.add(candidate)
                 candidates.append(candidate)
-            search_from = start + 1
+            start = folded_line.find(folded_term, start + 1)
 
-    candidates.sort(key=lambda item: (item[0], item[2], item[1]))
+    if not candidates:
+        return ()
+    if len(candidates) > 1:
+        candidates.sort(key=lambda item: (item[0], item[2], item[1]))
     accepted = []
     previous_end = 0
     for start, end, term_index in candidates:
@@ -133,6 +146,8 @@ def highlight_ranges(line: str, spec: LogFilterSpec) -> tuple[HighlightRange, ..
         raise TypeError("line must be a str")
     if not isinstance(spec, LogFilterSpec):
         raise TypeError("spec must be a LogFilterSpec")
+    if not spec.positive_terms:
+        return ()
     return _highlight_ranges_folded(
         line,
         line.casefold(),
@@ -149,21 +164,32 @@ def apply_log_filter(lines: Sequence[str], spec: LogFilterSpec) -> LogFilterResu
     if not source:
         return LogFilterResult(LogFilterResultState.EMPTY_SOURCE, (), 0, 0)
 
+    if not spec.positive_terms and not spec.exclusion_terms:
+        return LogFilterResult(
+            LogFilterResultState.READY,
+            tuple(FilteredLine(index, line, ()) for index, line in enumerate(source)),
+            len(source),
+            0,
+        )
+
     exclusions = tuple(term.casefold() for term in spec.exclusion_terms)
     positive_terms = tuple(term.casefold() for term in spec.positive_terms)
     kept = []
     excluded_count = 0
     for index, line in enumerate(source):
         folded_line = line.casefold()
-        if any(term in folded_line for term in exclusions):
+        if exclusions and any(term in folded_line for term in exclusions):
             excluded_count += 1
+            continue
+        if not positive_terms:
+            kept.append(FilteredLine(index, line, ()))
             continue
         highlights = _highlight_ranges_folded(
             line,
             folded_line,
             positive_terms,
         )
-        if positive_terms and not highlights:
+        if not highlights:
             excluded_count += 1
             continue
         kept.append(FilteredLine(index, line, highlights))

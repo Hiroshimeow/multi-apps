@@ -864,6 +864,31 @@ class SubprocessSessionTests(unittest.TestCase):
             wait_for_ready=True,
         )
 
+    def test_tui_toggle_uses_displayed_instance_row(self):
+        with patch.dict(sys.modules, {"lib.tui.input": MagicMock()}):
+            from lib.tui.menu import InteractiveMenu
+
+        controller = MagicMock()
+        controller.list_apps.return_value = [
+            {"id": "first", "name": "First", "enabled": True, "multi_run": True},
+            {"id": "second", "name": "Second", "enabled": True, "multi_run": False},
+        ]
+        controller.get_status_snapshot.return_value = {
+            "first": {
+                "status": "RUNNING",
+                "instances": 2,
+                "runs": [{"run_id": "run-1"}, {"run_id": "run-2"}],
+            },
+            "second": {"status": "STOPPED", "instances": 0},
+        }
+        menu = InteractiveMenu(controller)
+        menu.cursor_index = 1  # First #2, before Second.
+
+        menu._toggle_current()
+
+        self.assertNotIn("First", menu.selected_apps)
+        self.assertIn("Second", menu.selected_apps)
+
     def test_cli_invalid_command_reports_synchronous_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

@@ -147,8 +147,13 @@ class RuntimeRegistry:
     def save(self, record: RunRecord) -> Path:
         with _exclusive_file_lock(self.hot_index_lock_path):
             index = self._ensure_hot_index_unlocked()
+            record_path = self._record_path(record.run_id)
             with _exclusive_file_lock(self._lock_path(record.run_id)):
-                previous = self._load_path(self._record_path(record.run_id), warn=True)
+                previous = (
+                    self._load_path(record_path, warn=True)
+                    if record_path.exists()
+                    else None
+                )
                 self._mark_hot_index_dirty_unlocked()
                 path = self._save_unlocked(record)
             if previous is not None and (
@@ -325,6 +330,53 @@ class RuntimeRegistry:
             self._clear_hot_index_dirty_unlocked()
             return True
 
+    def prune_history(
+        self,
+        *,
+        keep_per_app: int = 50,
+        delete_logs: bool = False,
+    ) -> int:
+        """Remove old terminal run records while preserving active and latest runs."""
+        keep_count = max(1, int(keep_per_app))
+        removed = 0
+        with _exclusive_file_lock(self.hot_index_lock_path):
+            index = self._ensure_hot_index_unlocked()
+            protected: set[str] = set(index["latest"].values())
+            for active_ids in index["active"].values():
+                protected.update(active_ids)
+
+            records = self.list_records()
+            by_app: dict[str, list[RunRecord]] = {}
+            for record in records:
+                if record.state in _TERMINAL_STATES and record.run_id not in protected:
+                    by_app.setdefault(record.app_id, []).append(record)
+
+            for app_records in by_app.values():
+                app_records.sort(key=self._record_key, reverse=True)
+                for stale_record in app_records[keep_count - 1 :]:
+                    with _exclusive_file_lock(self._lock_path(stale_record.run_id)):
+                        path = self._record_path(stale_record.run_id)
+                        try:
+                            path.unlink()
+                            removed += 1
+                        except FileNotFoundError:
+                            continue
+                        if delete_logs:
+                            for log_path in (
+                                stale_record.stdout_path,
+                                stale_record.stderr_path,
+                            ):
+                                if log_path:
+                                    try:
+                                        Path(log_path).unlink()
+                                    except OSError:
+                                        pass
+                    try:
+                        self._lock_path(stale_record.run_id).unlink()
+                    except OSError:
+                        pass
+        return removed
+
     def _ensure_hot_index_unlocked(self) -> dict[str, Any]:
         index = None if self.hot_index_dirty_path.exists() else self._load_hot_index_unlocked()
         if index is None or self._runs_directory_is_newer_than_index():
@@ -397,21 +449,28 @@ class RuntimeRegistry:
         ]
         if record.state in _HOT_ACTIVE_STATES:
             active.append(record.run_id)
-        if active:
-            loaded = {run_id: self.load(run_id) for run_id in active}
+        if len(active) == 1 and active[0] == record.run_id:
+            index["active"][record.app_id] = active
+        elif active:
+            loaded = {
+                run_id: (record if run_id == record.run_id else self.load(run_id))
+                for run_id in active
+            }
             active = [run_id for run_id in active if loaded.get(run_id) is not None]
             active.sort(key=lambda run_id: self._record_key(loaded[run_id]))
-            index["active"][record.app_id] = active
+            if active:
+                index["active"][record.app_id] = active
+            else:
+                index["active"].pop(record.app_id, None)
         else:
             index["active"].pop(record.app_id, None)
 
         latest_id = index["latest"].get(record.app_id)
-        latest = self.load(latest_id) if latest_id and latest_id != record.run_id else None
-        if (
-            latest_id == record.run_id
-            or latest is None
-            or self._record_key(record) > self._record_key(latest)
-        ):
+        if not latest_id or latest_id == record.run_id:
+            index["latest"][record.app_id] = record.run_id
+            return
+        latest = self.load(latest_id)
+        if latest is None or self._record_key(record) > self._record_key(latest):
             index["latest"][record.app_id] = record.run_id
 
     def _write_hot_index_unlocked(self, index: dict[str, Any]) -> None:

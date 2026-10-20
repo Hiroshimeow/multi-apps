@@ -4,8 +4,15 @@ import ctypes
 import os
 from pathlib import Path
 
+_LINUX_BOOT_TIME: float | None = None
+_LINUX_CLK_TCK: int | None = None
+_WIN32_KERNEL32 = None
+_WIN32_FILETIME = None
+
 
 def get_process_created_at(pid: int) -> float | None:
+    if pid is None:
+        return None
     pid = int(pid)
     if pid <= 0:
         return None
@@ -16,17 +23,26 @@ def get_process_created_at(pid: int) -> float | None:
     return None
 
 
-def process_matches(pid: int, created_at: float, tolerance: float = 0.25) -> bool:
-    if pid <= 0 or created_at <= 0:
+def process_matches(
+    pid: int | None,
+    created_at: float | None,
+    tolerance: float = 0.25,
+) -> bool:
+    if pid is None or created_at is None:
         return False
-    actual = get_process_created_at(pid)
+    if int(pid) <= 0 or float(created_at) <= 0:
+        return False
+    actual = get_process_created_at(int(pid))
     return actual is not None and abs(actual - float(created_at)) <= tolerance
 
 
-def _get_windows_process_created_at(pid: int) -> float | None:
+def _ensure_win32_bindings():
+    global _WIN32_KERNEL32, _WIN32_FILETIME
+    if _WIN32_KERNEL32 is not None:
+        return _WIN32_KERNEL32, _WIN32_FILETIME
+
     from ctypes import wintypes
 
-    process_query_limited_information = 0x1000
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -40,14 +56,22 @@ def _get_windows_process_created_at(pid: int) -> float | None:
     kernel32.GetProcessTimes.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
+    _WIN32_KERNEL32 = kernel32
+    _WIN32_FILETIME = wintypes.FILETIME
+    return _WIN32_KERNEL32, _WIN32_FILETIME
+
+
+def _get_windows_process_created_at(pid: int) -> float | None:
+    kernel32, filetime_cls = _ensure_win32_bindings()
+    process_query_limited_information = 0x1000
     handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
     if not handle:
         return None
 
-    creation = wintypes.FILETIME()
-    exit_time = wintypes.FILETIME()
-    kernel_time = wintypes.FILETIME()
-    user_time = wintypes.FILETIME()
+    creation = filetime_cls()
+    exit_time = filetime_cls()
+    kernel_time = filetime_cls()
+    user_time = filetime_cls()
     try:
         if not kernel32.GetProcessTimes(
             handle,
@@ -66,19 +90,41 @@ def _get_windows_process_created_at(pid: int) -> float | None:
         kernel32.CloseHandle(handle)
 
 
+def _get_linux_boot_constants() -> tuple[float, int] | None:
+    global _LINUX_BOOT_TIME, _LINUX_CLK_TCK
+    if _LINUX_BOOT_TIME is not None and _LINUX_CLK_TCK is not None:
+        return _LINUX_BOOT_TIME, _LINUX_CLK_TCK
+    try:
+        boot_time = 0.0
+        with open("/proc/stat", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("btime "):
+                    boot_time = float(line.split()[1])
+                    break
+        clk_tck = int(os.sysconf("SC_CLK_TCK"))
+        if boot_time <= 0 or clk_tck <= 0:
+            return None
+        _LINUX_BOOT_TIME = boot_time
+        _LINUX_CLK_TCK = clk_tck
+        return boot_time, clk_tck
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def _get_linux_process_created_at(pid: int) -> float | None:
     try:
         stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         close_paren = stat_text.rfind(")")
-        fields = stat_text[close_paren + 2 :].split()
-        start_ticks = int(fields[19])
-        boot_time = 0.0
-        for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines():
-            if line.startswith("btime "):
-                boot_time = float(line.split()[1])
-                break
-        if boot_time <= 0:
+        if close_paren < 0:
             return None
-        return boot_time + start_ticks / os.sysconf("SC_CLK_TCK")
+        fields = stat_text[close_paren + 2 :].split()
+        if not fields or fields[0] in {"Z", "X", "x"}:
+            return None
+        start_ticks = int(fields[19])
+        constants = _get_linux_boot_constants()
+        if constants is None:
+            return None
+        boot_time, clk_tck = constants
+        return boot_time + start_ticks / clk_tck
     except (OSError, ValueError, IndexError):
         return None

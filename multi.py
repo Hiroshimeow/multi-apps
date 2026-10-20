@@ -10,27 +10,63 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from PyQt6.QtWidgets import (
-    QApplication,
-    QSystemTrayIcon,
-    QLabel,
-    QVBoxLayout,
-    QDialog,
-    QDialogButtonBox,
-    QLineEdit,
-    QMessageBox,
-)
-from PyQt6.QtGui import QCursor, QIcon, QGuiApplication
-from PyQt6.QtCore import QTimer, Qt, QRect
+
+try:
+    from PyQt6.QtWidgets import (
+        QApplication,
+        QSystemTrayIcon,
+        QLabel,
+        QVBoxLayout,
+        QDialog,
+        QDialogButtonBox,
+        QLineEdit,
+        QMessageBox,
+    )
+    from PyQt6.QtGui import QCursor, QIcon, QGuiApplication
+    from PyQt6.QtCore import QTimer, Qt, QRect
+    from lib.ui.app_context_popup import AppContextPopup
+    from lib.ui.app_row import AppControlWidget, AppNameLabel, HoverLogButton
+    from lib.ui.log_preference_owner import LogPreferenceOwner
+    from lib.ui.lifecycle_commands import LifecycleCommandController
+    from lib.ui.log_hover import LogHoverController
+    from lib.ui.log_popup import LogPopupWindow
+    from lib.ui.pinned_logs import PinnedLogManager
+    from lib.ui.runtime_refresh import RuntimeRefreshCoordinator
+    from lib.ui.tray_panel import TrayPanelWindow
+    from lib.ui.transient_ui import TransientUiController
+except ImportError:
+    QApplication = object  # type: ignore[assignment,misc]
+    QSystemTrayIcon = object  # type: ignore[assignment,misc]
+    QLabel = object  # type: ignore[assignment,misc]
+    QVBoxLayout = object  # type: ignore[assignment,misc]
+    QDialog = object  # type: ignore[assignment,misc]
+    QDialogButtonBox = object  # type: ignore[assignment,misc]
+    QLineEdit = object  # type: ignore[assignment,misc]
+    QMessageBox = object  # type: ignore[assignment,misc]
+    QCursor = object  # type: ignore[assignment,misc]
+    QIcon = object  # type: ignore[assignment,misc]
+    QGuiApplication = object  # type: ignore[assignment,misc]
+    QTimer = object  # type: ignore[assignment,misc]
+    Qt = object  # type: ignore[assignment,misc]
+    QRect = object  # type: ignore[assignment,misc]
+    AppContextPopup = None  # type: ignore[assignment]
+    AppControlWidget = None  # type: ignore[assignment]
+    AppNameLabel = None  # type: ignore[assignment]
+    HoverLogButton = None  # type: ignore[assignment]
+    LogPreferenceOwner = None  # type: ignore[assignment]
+    LifecycleCommandController = None  # type: ignore[assignment]
+    LogHoverController = None  # type: ignore[assignment]
+    LogPopupWindow = None  # type: ignore[assignment]
+    PinnedLogManager = None  # type: ignore[assignment]
+    RuntimeRefreshCoordinator = None  # type: ignore[assignment]
+    TrayPanelWindow = None  # type: ignore[assignment]
+    TransientUiController = None  # type: ignore[assignment]
 
 # Import from modular library
 from lib.core import AppController
 from lib.runners.command_runner import CommandRunner
 from lib.runtime.single_instance import SingleInstanceLock
-from lib.ui.app_context_popup import AppContextPopup
 from lib.ui.app_tools import AppToolService
-from lib.ui.app_row import AppControlWidget, AppNameLabel, HoverLogButton
-from lib.ui.log_preference_owner import LogPreferenceOwner
 from lib.ui.log_preferences import (
     LogPanelPreferenceStore,
     default_log_preferences_path,
@@ -41,13 +77,6 @@ from lib.ui.log_reader import (
     DEFAULT_TAIL_LINES,
     LogSnapshotState,
 )
-from lib.ui.lifecycle_commands import LifecycleCommandController
-from lib.ui.log_hover import LogHoverController
-from lib.ui.log_popup import LogPopupWindow
-from lib.ui.pinned_logs import PinnedLogManager
-from lib.ui.runtime_refresh import RuntimeRefreshCoordinator
-from lib.ui.tray_panel import TrayPanelWindow
-from lib.ui.transient_ui import TransientUiController
 from lib.utils import is_windows, is_linux
 
 
@@ -164,7 +193,7 @@ class ArgsEditDialog(QDialog):
 
 class AppManager:
     """
-    Thin wrapper around AppController for a specific app.
+    Thin wrapper around AppController for a specific app (or specific multi_run instance).
     Adapts the interface for the GUI.
     """
 
@@ -175,6 +204,10 @@ class AppManager:
         startup_auto_start_suppressed_ids=None,
         tool_service=None,
         log_reader=None,
+        *,
+        run_id=None,
+        instance_index=None,
+        instance_status=None,
     ):
         self.controller = controller
         self.name = app_name
@@ -186,10 +219,38 @@ class AppManager:
         )
         self.tool_service = tool_service or AppToolService()
         self.log_reader = log_reader or BoundedLogReader()
+        self.run_id = str(run_id) if run_id else None
+        self.instance_index = int(instance_index) if instance_index is not None else None
+        self.instance_status = dict(instance_status) if isinstance(instance_status, dict) else None
+
+    def for_instance(self, run_info: dict, instance_index: int) -> "AppManager":
+        """Create an instance-bound AppManager for a single active multi_run process."""
+        return AppManager(
+            self.controller,
+            self.name,
+            self._startup_auto_start_suppressed_ids,
+            self.tool_service,
+            self.log_reader,
+            run_id=run_info.get("run_id"),
+            instance_index=instance_index,
+            instance_status=run_info,
+        )
 
     @property
     def app_id(self):
         return str(self.app_config.get("id") or self.name)
+
+    @property
+    def target_id(self):
+        if self.run_id:
+            return f"{self.app_id}:{self.run_id}"
+        return self.app_id
+
+    @property
+    def display_name(self):
+        if self.instance_index is not None:
+            return f"{self.name} #{self.instance_index}"
+        return self.name
 
     @property
     def startup_auto_start_suppressed(self):
@@ -212,7 +273,12 @@ class AppManager:
                 # entering QDialog.exec(), which runs a nested Qt event loop.
                 self._startup_auto_start_suppressed_ids.add(self.app_id)
                 dialog = ArgsEditDialog(self.app_config, parent)
-                if dialog.exec() != QDialog.DialogCode.Accepted:
+                accepted_code = getattr(
+                    getattr(QDialog, "DialogCode", None),
+                    "Accepted",
+                    1,
+                )
+                if dialog.exec() != accepted_code:
                     return False, "Cancelled"
                 args_override = dialog.args_override()
 
@@ -222,13 +288,33 @@ class AppManager:
         success = self.controller.start_app(self.name, **kwargs)
         return success, "Started" if success else "Failed"
 
+    def stop_run(self, run_id: str):
+        """Stop a specific instance of this app by run_id."""
+        stop_fn = getattr(self.controller, "stop_app", None)
+        if callable(stop_fn):
+            return stop_fn(self.name, run_id=run_id)
+        return False
+
+    def stop_entire_app(self):
+        """Stop all active instances of this app."""
+        return self.controller.stop_app(self.name)
+
     def stop_all(self):
-        """Stop the app via controller."""
+        """Stop the bound run instance (if instance-scoped) or the app via controller."""
+        if self.run_id:
+            return self.stop_run(self.run_id)
         return self.controller.stop_app(self.name)
 
     def get_status_info(self):
-        """Return the registry-backed status snapshot for this app."""
-        return self.controller.get_app_status(self.name)
+        """Return the registry-backed status snapshot for this app or bound instance."""
+        if self.run_id and isinstance(self.instance_status, dict):
+            return dict(self.instance_status)
+        app_status = self.controller.get_app_status(self.name)
+        if self.run_id:
+            for run in app_status.get("runs") or ():
+                if str(run.get("run_id")) == self.run_id:
+                    return dict(run)
+        return app_status
 
     def view_logs(self):
         """Open the directory containing the newest relevant run logs."""
@@ -283,6 +369,8 @@ class AppManager:
                 else "1 active instance"
             )
             tooltip_lines = ["Running"]
+            if self.instance_index is not None:
+                tooltip_lines[0] = f"Running (Instance #{self.instance_index})"
             if uptime:
                 text = uptime
             else:
@@ -331,6 +419,11 @@ class AppManager:
                 if pid > 0
                 else "Managed root PID unavailable"
             )
+            if self.run_id:
+                tooltip += f"\nRun ID: {self.run_id}"
+            run_args = status_info.get("args")
+            if run_args:
+                tooltip += f"\nArgs: {' '.join(str(x) for x in run_args)}"
         return {"text": text, "tooltip": tooltip}
 
     def get_workdir(self):
@@ -354,7 +447,7 @@ class AppManager:
         return self.tool_service.open_terminal(self.get_workdir(), command)
 
     def get_log_path(self, stream):
-        """Return the newest active, otherwise newest historical, run log path."""
+        """Return the bound instance's, or newest active/historical run's, log path."""
         status_info = self.get_status_info()
         key = "stdout_path" if stream == "out" else "stderr_path"
         path = status_info.get(key)
@@ -365,6 +458,10 @@ class AppManager:
             os.getcwd(), "logs"
         )
         suffix = "out" if stream == "out" else "err"
+        if self.run_id:
+            return os.path.abspath(
+                os.path.join(log_dir, self.app_id, f"{self.run_id}.{suffix}.log")
+            )
         return os.path.join(log_dir, f"{self.name}.{suffix}.log")
 
     def get_log_snapshot(
@@ -439,8 +536,10 @@ class SystemTrayApp(QSystemTrayIcon):
         self.launcher_argv = tuple(launcher_argv)
         self.managers = []
         self.row_widgets = []
+        self._row_signature = None
         self.controller = None
         self.tool_service = AppToolService()
+        self.shared_log_reader = BoundedLogReader()
         self.startup_auto_start_suppressed_ids = set()
         self.instance_lock = instance_lock
         self._restart_requested = False
@@ -516,11 +615,16 @@ class SystemTrayApp(QSystemTrayIcon):
                 suppressed_ids.clear()
 
     def load_config(self):
+        self._latest_status_snapshot = {}
         self.controller = AppController(self.config_path)
         tool_service = getattr(self, "tool_service", None)
         if tool_service is None:
             tool_service = AppToolService()
             self.tool_service = tool_service
+        log_reader = getattr(self, "shared_log_reader", None)
+        if log_reader is None:
+            log_reader = BoundedLogReader()
+            self.shared_log_reader = log_reader
 
         apps = self.controller.list_apps()
         for app in apps:
@@ -552,27 +656,63 @@ class SystemTrayApp(QSystemTrayIcon):
                     app["name"],
                     self.startup_auto_start_suppressed_ids,
                     tool_service,
+                    log_reader,
                 )
             )
 
-    def rebuild_panel(self):
-        self.log_controller.hide_popup()
+    def _build_row_managers(self, snapshot=None):
+        """Build the ordered list of row managers, expanding multi_run active instances."""
+        row_specs = []
+        for manager in self.managers:
+            app_id = str(manager.app_id)
+            app_status = (
+                snapshot.get(app_id, {"status": "STOPPED", "instances": 0})
+                if isinstance(snapshot, dict)
+                else {"status": "STOPPED", "instances": 0}
+            )
+            runs = app_status.get("runs") or []
+            if manager.app_config.get("multi_run", False) and len(runs) >= 2:
+                for idx, run_info in enumerate(runs, start=1):
+                    instance_mgr = manager.for_instance(run_info, idx)
+                    row_specs.append((instance_mgr, dict(run_info)))
+            else:
+                if len(runs) == 1:
+                    merged_status = dict(app_status)
+                    merged_status.setdefault("run_id", runs[0].get("run_id"))
+                    row_specs.append((manager, merged_status))
+                else:
+                    row_specs.append((manager, dict(app_status)))
+        return row_specs
+
+    @staticmethod
+    def _signature_for_specs(row_specs):
+        return tuple(
+            (
+                str(mgr.app_id),
+                getattr(mgr, "run_id", None),
+                getattr(mgr, "instance_index", None),
+            )
+            for mgr, _status in row_specs
+        )
+
+    def _mount_row_specs(self, row_specs):
         for row in tuple(self.row_widgets):
             row.shutdown()
             row.deleteLater()
-        self.row_widgets = [
-            AppControlWidget(
+        self.row_widgets = []
+        for manager, status_info in row_specs:
+            row = AppControlWidget(
                 manager,
                 parent=self.tray_panel.rows_container,
                 result_notifier=self.notify_app_tool_failure,
                 log_controller=self.log_controller,
                 lifecycle_controller=self.lifecycle_controller,
             )
-            for manager in self.managers
-        ]
-        for row in self.row_widgets:
+            row.apply_status(status_info)
             row.context_requested.connect(self.show_app_context)
             row.refresh_requested.connect(self._row_refresh_requested)
+            self.row_widgets.append(row)
+        self._row_signature = self._signature_for_specs(row_specs)
         if self.row_widgets:
             rows = self.row_widgets
         else:
@@ -580,6 +720,11 @@ class SystemTrayApp(QSystemTrayIcon):
             empty.setContentsMargins(10, 8, 10, 8)
             rows = [empty]
         self.tray_panel.set_rows(rows)
+
+    def rebuild_panel(self):
+        self.log_controller.hide_popup()
+        row_specs = self._build_row_managers()
+        self._mount_row_specs(row_specs)
 
         self.tray_panel.clear_actions()
         config_status = self.tool_service.file_status(self.config_path)
@@ -712,13 +857,20 @@ class SystemTrayApp(QSystemTrayIcon):
         self._release_idle_log_preferences()
         self._sync_transient_activity()
 
-    def _lifecycle_finished(self, app_id, ok, result):
-        self._refresh_visible((str(app_id),))
+    def _lifecycle_finished(self, target_key, ok, result):
+        key = str(target_key)
+        matching_ids = (
+            str(manager.app_id)
+            for manager in self.managers
+            if key == str(manager.app_id) or key.startswith(f"{manager.app_id}:")
+        )
+        app_id = max(matching_ids, key=len, default=key)
+        self._refresh_visible((app_id,))
         if not ok:
             message = str(result)
             self.showMessage(
                 "Stop failed",
-                f"{app_id}: {message}",
+                f"{target_key}: {message}",
                 QSystemTrayIcon.MessageIcon.Warning,
                 5000,
             )
@@ -733,22 +885,71 @@ class SystemTrayApp(QSystemTrayIcon):
 
     def refresh_status_snapshot(self, app_ids=None):
         self.status_snapshot_count += 1
+        all_ids = tuple(manager.app_id for manager in self.managers)
         requested = tuple(
             str(value)
             for value in (
                 app_ids
                 if app_ids is not None
-                else (manager.app_id for manager in self.managers)
+                else all_ids
             )
         )
         snapshot = self.controller.get_status_snapshot(requested)
         requested_set = set(requested)
-        for row in self.row_widgets:
-            app_id = str(row.manager.app_id)
-            if app_ids is None or app_id in requested_set:
-                row.apply_status(
-                    snapshot.get(app_id, {"status": "STOPPED", "instances": 0})
+
+        full_snapshot = dict(self._latest_status_snapshot)
+        for app_id, status_info in snapshot.items():
+            full_snapshot[str(app_id)] = dict(status_info)
+        self._latest_status_snapshot = full_snapshot
+
+        desired_specs = self._build_row_managers(full_snapshot)
+        desired_signature = self._signature_for_specs(desired_specs)
+
+        if self._row_signature is not None and desired_signature != self._row_signature:
+            was_visible = self.tray_panel.isVisible()
+            self._mount_row_specs(desired_specs)
+            if was_visible:
+                anchor, available = self._tray_anchor_and_screen()
+                self.tray_panel.show_at(
+                    anchor,
+                    available,
+                    reserved_top_height=self.log_popup.reserved_height,
                 )
+                self.log_controller.reposition_popup()
+        else:
+            spec_by_key = {
+                (
+                    str(mgr.app_id),
+                    getattr(mgr, "run_id", None),
+                    getattr(mgr, "instance_index", None),
+                ): status_info
+                for mgr, status_info in desired_specs
+            }
+            for row in self.row_widgets:
+                app_id = str(row.manager.app_id)
+                if app_ids is None or app_id in requested_set:
+                    row_key = (
+                        app_id,
+                        getattr(row.manager, "run_id", None),
+                        getattr(row.manager, "instance_index", None),
+                    )
+                    status_payload = spec_by_key.get(
+                        row_key,
+                        snapshot.get(app_id, {"status": "STOPPED", "instances": 0}),
+                    )
+                    row.apply_status(status_payload)
+
+        active_apps = 0
+        active_instances = 0
+        for mgr in self.managers:
+            st = full_snapshot.get(mgr.app_id, {"status": "STOPPED", "instances": 0})
+            if st.get("status", "STOPPED") != "STOPPED":
+                active_apps += 1
+                active_instances += max(1, int(st.get("instances") or 1))
+        update_header = getattr(self.tray_panel, "update_header_summary", None)
+        if callable(update_header):
+            update_header(active_apps, active_instances)
+
         return snapshot
 
     def _release_idle_log_preferences(self):
@@ -807,12 +1008,19 @@ class SystemTrayApp(QSystemTrayIcon):
             )
             status = status_info.get("status", "STOPPED")
             if status != "STOPPED":
-                active_apps.append(
-                    f"? {mgr.name}: {mgr.get_status_text(status_info)}"
-                )
+                runs = status_info.get("runs") or []
+                if mgr.app_config.get("multi_run", False) and len(runs) > 1:
+                    for idx, run in enumerate(runs, start=1):
+                        active_apps.append(
+                            f"• {mgr.name} #{idx} (PID {run.get('pid', '-')}): {mgr.get_status_text(run)}"
+                        )
+                else:
+                    active_apps.append(
+                        f"• {mgr.name}: {mgr.get_status_text(status_info)}"
+                    )
 
         if active_apps:
-            title = f"{len(active_apps)} Apps Active"
+            title = f"{len(active_apps)} Active Instance(s)"
             msg = "\n".join(active_apps)
         else:
             title = "Launcher Idle"

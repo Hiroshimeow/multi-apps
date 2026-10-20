@@ -1,16 +1,10 @@
 """Focused UI components used by the launcher."""
 
-from .app_context_popup import AppContextPopup, compute_context_popup_rect
+from __future__ import annotations
+
+import importlib
+
 from .app_tools import AppToolActionResult, AppToolService
-from .app_row import AppControlWidget, AppNameLabel, HoverLogButton
-from .inline_log_panel import (
-    FILTER_SOFT_MIN_WIDTH,
-    InlineLogPanel,
-    LogRangeHighlighter,
-    PANEL_EMERGENCY_MIN_HEIGHT,
-    PANEL_MAX_HEIGHT,
-    PANEL_PREFERRED_HEIGHT,
-)
 from .log_filter import (
     FILTER_WARNING_STANDALONE_BANG,
     FilteredLine,
@@ -21,17 +15,6 @@ from .log_filter import (
     apply_log_filter,
     highlight_ranges,
     parse_filter_expression,
-)
-from .lifecycle_commands import BackgroundCommandExecutor, LifecycleCommandController
-from .log_hover import LatestLogReader, LogHoverController, LogTarget
-from .log_preference_owner import LogPreferenceOwner
-from .log_popup import LogPopupWindow, PinnedLogWindow, compute_log_popup_rect
-from .pinned_logs import (
-    MultiLogReader,
-    PinnedLogManager,
-    compute_initial_pinned_log_rect,
-    compute_pinned_log_rects,
-    recover_pinned_log_rect,
 )
 from .log_preferences import (
     LogPanelPreference,
@@ -52,8 +35,53 @@ from .log_reader import (
     LogSnapshotState,
     classify_log_change,
 )
-from .tray_panel import TrayActionButton, TrayPanelWindow, compute_tray_panel_rect
-from .transient_ui import TransientUiController
+
+_LAZY_QT_EXPORTS = {
+    "AppContextPopup": (".app_context_popup", "AppContextPopup"),
+    "compute_context_popup_rect": (".app_context_popup", "compute_context_popup_rect"),
+    "AppControlWidget": (".app_row", "AppControlWidget"),
+    "AppNameLabel": (".app_row", "AppNameLabel"),
+    "HoverLogButton": (".app_row", "HoverLogButton"),
+    "FILTER_SOFT_MIN_WIDTH": (".inline_log_panel", "FILTER_SOFT_MIN_WIDTH"),
+    "InlineLogPanel": (".inline_log_panel", "InlineLogPanel"),
+    "LogRangeHighlighter": (".inline_log_panel", "LogRangeHighlighter"),
+    "PANEL_EMERGENCY_MIN_HEIGHT": (".inline_log_panel", "PANEL_EMERGENCY_MIN_HEIGHT"),
+    "PANEL_MAX_HEIGHT": (".inline_log_panel", "PANEL_MAX_HEIGHT"),
+    "PANEL_PREFERRED_HEIGHT": (".inline_log_panel", "PANEL_PREFERRED_HEIGHT"),
+    "BackgroundCommandExecutor": (".lifecycle_commands", "BackgroundCommandExecutor"),
+    "LifecycleCommandController": (".lifecycle_commands", "LifecycleCommandController"),
+    "LatestLogReader": (".log_hover", "LatestLogReader"),
+    "LogHoverController": (".log_hover", "LogHoverController"),
+    "LogTarget": (".log_hover", "LogTarget"),
+    "LogPreferenceOwner": (".log_preference_owner", "LogPreferenceOwner"),
+    "LogPopupWindow": (".log_popup", "LogPopupWindow"),
+    "PinnedLogWindow": (".log_popup", "PinnedLogWindow"),
+    "compute_log_popup_rect": (".log_popup", "compute_log_popup_rect"),
+    "MultiLogReader": (".pinned_logs", "MultiLogReader"),
+    "PinnedLogManager": (".pinned_logs", "PinnedLogManager"),
+    "compute_initial_pinned_log_rect": (
+        ".pinned_logs",
+        "compute_initial_pinned_log_rect",
+    ),
+    "compute_pinned_log_rects": (".pinned_logs", "compute_pinned_log_rects"),
+    "recover_pinned_log_rect": (".pinned_logs", "recover_pinned_log_rect"),
+    "TrayActionButton": (".tray_panel", "TrayActionButton"),
+    "TrayPanelWindow": (".tray_panel", "TrayPanelWindow"),
+    "compute_tray_panel_rect": (".tray_panel", "compute_tray_panel_rect"),
+    "TransientUiController": (".transient_ui", "TransientUiController"),
+}
+
+
+def __getattr__(name: str):
+    target = _LAZY_QT_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    module = importlib.import_module(module_name, __name__)
+    value = getattr(module, attr_name)
+    globals()[name] = value
+    return value
+
 
 __all__ = [
     "compute_initial_pinned_log_rect",

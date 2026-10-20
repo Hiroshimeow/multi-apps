@@ -88,6 +88,7 @@ class ProcessClient:
         last_error: Exception | None = None
         last_response: dict[str, Any] | None = None
         while time.monotonic() < deadline:
+            self.reap_finished(run_id)
             terminal = self._terminal_record_error(run_id)
             if terminal is not None:
                 raise terminal
@@ -109,6 +110,7 @@ class ProcessClient:
                 else:
                     running_since = None
                 if state in {"failed", "stopped"}:
+                    self.reap_finished(run_id)
                     exit_code = response.get("exit_code")
                     raise RuntimeError(
                         response.get("message")
@@ -117,10 +119,11 @@ class ProcessClient:
             except (ConnectionError, TimeoutError) as exc:
                 running_since = None
                 last_error = exc
+                self.reap_finished(run_id)
                 terminal = self._terminal_record_error(run_id)
                 if terminal is not None:
                     raise terminal
-            time.sleep(0.05)
+            time.sleep(0.04)
         detail = last_error or last_response
         raise TimeoutError(f"Keeper for run {run_id} did not become ready: {detail}")
 

@@ -376,7 +376,7 @@ class ProcessKeeper:
                 self._update_record(state="stopped", exit_code=exit_code)
                 return 0
 
-            time.sleep(0.2)
+            self.stop_requested.wait(timeout=0.1)
 
     def _stop_managed_process(self, reason: str) -> int:
         assert self.process is not None
@@ -391,7 +391,7 @@ class ProcessKeeper:
                 )
                 self._update_record(state="stopped", exit_code=exit_code)
                 return 0
-            time.sleep(0.05)
+            time.sleep(0.02)
 
         forced_exit_code = 1 if self.is_windows else -int(signal.SIGKILL)
         self._write_marker(
@@ -426,7 +426,7 @@ class ProcessKeeper:
                 self.process.poll()
             if not self._managed_tree_alive():
                 return True
-            time.sleep(0.05)
+            time.sleep(0.02)
         return not self._managed_tree_alive()
 
     def _emergency_cleanup(self) -> bool:
@@ -473,6 +473,28 @@ class ProcessKeeper:
         except ProcessLookupError:
             pass
 
+    @staticmethod
+    def _linux_pgid_has_non_zombie(pgid: int) -> bool:
+        proc_root = Path("/proc")
+        if not proc_root.is_dir():
+            return True
+        for entry in proc_root.iterdir():
+            name = entry.name
+            if not name.isdigit():
+                continue
+            try:
+                stat_text = (entry / "stat").read_text(encoding="utf-8")
+                close_paren = stat_text.rfind(")")
+                if close_paren < 0:
+                    continue
+                fields = stat_text[close_paren + 2 :].split()
+                if len(fields) > 2 and int(fields[2]) == pgid:
+                    if fields[0] not in {"Z", "X", "x"}:
+                        return True
+            except (OSError, ValueError, IndexError):
+                continue
+        return False
+
     def _managed_tree_alive(self) -> bool:
         if self.is_windows:
             assert self.job is not None
@@ -482,13 +504,15 @@ class ProcessKeeper:
                 return self.process is not None and self.process.poll() is None
         if self.process_group_id <= 0:
             return self.process is not None and self.process.poll() is None
+        if self.process is not None and self.process.poll() is None:
+            return True
         try:
             os.killpg(self.process_group_id, 0)
-            return True
         except ProcessLookupError:
             return False
         except PermissionError:
             return True
+        return self._linux_pgid_has_non_zombie(self.process_group_id)
 
     def _serve_ipc(self) -> None:
         assert self.listener is not None

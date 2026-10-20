@@ -59,7 +59,7 @@ class AppController:
         }
 
     def get_app_status(self, app_name):
-        app = self.config_manager.get_app(app_name)
+        app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
         if not app:
             return {"status": "STOPPED", "instances": 0}
         stable_id = str(app.get("id") or app["name"])
@@ -68,10 +68,25 @@ class AppController:
             {"status": "STOPPED", "instances": 0},
         )
 
+    def get_app_runs(self, app_name):
+        status = self.get_app_status(app_name)
+        runs = status.get("runs")
+        if isinstance(runs, list):
+            return list(runs)
+        if status.get("status", "STOPPED") != "STOPPED":
+            return [dict(status)]
+        return []
+
     def reconcile(self):
         reconcile = getattr(self.session_manager, "reconcile", None)
         if callable(reconcile):
             reconcile()
+
+    def cleanup_history(self, *, keep_per_app=50, delete_logs=False):
+        prune = getattr(self.session_manager, "prune_history", None)
+        if callable(prune):
+            return prune(keep_per_app=keep_per_app, delete_logs=delete_logs)
+        return 0
 
     def should_auto_start(self, app_name):
         app = self.config_manager.get_app(app_name)
@@ -80,7 +95,7 @@ class AppController:
         return self.get_app_status(app_name).get("status") == "STOPPED"
 
     def start_app(self, app_name, *, wait_for_ready=True, args_override=None):
-        app = self.config_manager.get_app(app_name)
+        app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
         if not app:
             print_error(f"App '{app_name}' not found.")
             return False
@@ -95,26 +110,47 @@ class AppController:
             else:
                 success, message = self.session_manager.start(runner)
         except Exception as exc:
-            print_error(f"Error starting '{app_name}': {exc}")
+            print_error(f"Error starting '{app['name']}': {exc}")
             return False
 
         if success:
-            print_success(f"Started '{app_name}': {message}")
+            print_success(f"Started '{app['name']}': {message}")
             return True
 
-        print_error(f"Failed to start '{app_name}': {message}")
+        print_error(f"Failed to start '{app['name']}': {message}")
         return False
 
-    def stop_app(self, app_name):
-        app = self.config_manager.get_app(app_name)
+    def stop_run(self, run_id):
+        stop_run_fn = getattr(self.session_manager, "stop_run", None)
+        if not callable(stop_run_fn):
+            print_warning("Per-run stop is only supported in subprocess mode.")
+            return False
+        success, message = stop_run_fn(run_id)
+        if success:
+            print_success(f"Stopped run '{run_id}': {message}")
+        else:
+            print_warning(f"Could not stop run '{run_id}': {message}")
+        return success
+
+    def stop_app(self, app_name, *, run_id=None):
+        app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
         if not app:
             print_warning(f"Could not stop '{app_name}': app not found.")
             return False
-        success, message = self.session_manager.stop(self._session_key(app))
-        if success:
-            print_success(f"Stopped '{app_name}': {message}")
+        key = self._session_key(app)
+        if run_id is not None:
+            if not isinstance(self.session_manager, SubprocessSessionManager):
+                print_warning("Per-run stop is only supported in subprocess mode.")
+                return False
+            success, message = self.session_manager.stop(key, run_id=run_id)
+            target_label = f"{app['name']} (run {str(run_id)[:8]})"
         else:
-            print_warning(f"Could not stop '{app_name}': {message}")
+            success, message = self.session_manager.stop(key)
+            target_label = app["name"]
+        if success:
+            print_success(f"Stopped '{target_label}': {message}")
+        else:
+            print_warning(f"Could not stop '{target_label}': {message}")
         return success
 
     def start_all(self, *, wait_for_ready=True):

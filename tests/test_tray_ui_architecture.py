@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 from PyQt6.QtCore import QPoint, QRect, QTimer, Qt
@@ -132,6 +133,43 @@ class TrayUiArchitectureTests(unittest.TestCase):
         self.assertEqual(
             len(self.tray.log_popup.findChildren(type(self.tray.log_popup.panel))),
             1,
+        )
+
+    def test_partial_refresh_keeps_other_apps_expanded_instance_rows(self):
+        config = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        config["apps"][0]["multi_run"] = True
+        other = dict(config["apps"][0], id="other", name="Other")
+        config["apps"].append(other)
+        self.config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        self.tray.refresh_all()
+
+        aggregate = {
+            app_id: {
+                "status": "RUNNING",
+                "instances": 2,
+                "runs": [
+                    {"run_id": f"{app_id}-run-{index}", "status": "RUNNING", "pid": index}
+                    for index in (1, 2)
+                ],
+            }
+            for app_id in ("demo", "other")
+        }
+
+        def requested_snapshot(app_ids):
+            return {app_id: aggregate[app_id] for app_id in app_ids}
+
+        with patch.object(
+            self.tray.controller,
+            "get_status_snapshot",
+            side_effect=requested_snapshot,
+        ):
+            self.tray.refresh_status_snapshot()
+            self.assertEqual(len(self.tray.row_widgets), 4)
+            self.tray.refresh_status_snapshot(("demo",))
+
+        self.assertEqual(
+            [row.manager.target_id for row in self.tray.row_widgets],
+            ["demo:demo-run-1", "demo:demo-run-2", "other:other-run-1", "other:other-run-2"],
         )
 
     def test_refresh_all_reuses_one_visible_runtime_coordinator(self):

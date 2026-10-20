@@ -81,7 +81,7 @@ class BackgroundCommandExecutor(QObject):
 
 
 class LifecycleCommandController(QObject):
-    """Qt-facing nonblocking lifecycle command coordinator."""
+    """Qt-facing nonblocking lifecycle command coordinator supporting per-run targets."""
 
     pending_changed = pyqtSignal(str, bool)
     command_finished = pyqtSignal(str, bool, object)
@@ -117,18 +117,36 @@ class LifecycleCommandController(QObject):
     def _app_id(manager):
         return str(getattr(manager, "app_id", None) or getattr(manager, "name", ""))
 
-    def request_stop(self, manager):
+    @classmethod
+    def _target_key(cls, manager, run_id=None):
+        app_id = cls._app_id(manager)
+        effective_run_id = run_id if run_id is not None else getattr(manager, "run_id", None)
+        if effective_run_id:
+            return f"{app_id}:{effective_run_id}"
+        return app_id
+
+    def request_stop(self, manager, *, run_id=None):
         if self._shutdown:
             return False
+        key = self._target_key(manager, run_id=run_id)
         app_id = self._app_id(manager)
-        if not app_id or app_id in self._pending:
+        if not key or key in self._pending or app_id in self._pending:
             return False
-        self._pending.add(app_id)
-        accepted = self._ensure_executor().submit(app_id, manager.stop_all)
+
+        if run_id is not None:
+            stop_run = getattr(manager, "stop_run", None)
+            if not callable(stop_run):
+                return False
+            callback = lambda current=manager, target=run_id: current.stop_run(target)
+        else:
+            callback = manager.stop_all
+
+        self._pending.add(key)
+        accepted = self._ensure_executor().submit(key, callback)
         if not accepted:
-            self._pending.discard(app_id)
+            self._pending.discard(key)
             return False
-        self.pending_changed.emit(app_id, True)
+        self.pending_changed.emit(key, True)
         return True
 
     def request_stop_all(self, managers):
@@ -136,21 +154,40 @@ class LifecycleCommandController(QObject):
         seen = set()
         for manager in managers:
             app_id = self._app_id(manager)
-            if app_id in seen:
+            if not app_id or app_id in seen:
                 continue
             seen.add(app_id)
-            accepted += int(self.request_stop(manager))
+            stop_entire = getattr(manager, "stop_entire_app", None)
+            if callable(stop_entire):
+                if self._shutdown or app_id in self._pending:
+                    continue
+                self._pending.add(app_id)
+                ok = self._ensure_executor().submit(app_id, stop_entire)
+                if not ok:
+                    self._pending.discard(app_id)
+                    continue
+                self.pending_changed.emit(app_id, True)
+                accepted += 1
+            else:
+                accepted += int(self.request_stop(manager))
         return accepted
 
-    def _on_finished(self, app_id, ok, result):
-        app_id = str(app_id)
-        self._pending.discard(app_id)
-        self.pending_changed.emit(app_id, False)
-        self.command_finished.emit(app_id, bool(ok), result)
+    def _on_finished(self, key, ok, result):
+        key = str(key)
+        self._pending.discard(key)
+        self.pending_changed.emit(key, False)
+        self.command_finished.emit(key, bool(ok), result)
         self._release_idle_executor()
 
-    def is_pending(self, app_id):
-        return str(app_id) in self._pending
+    def is_pending(self, key, *, app_id=None):
+        normalized = str(key)
+        if normalized in self._pending:
+            return True
+        if app_id is not None:
+            return str(app_id) in self._pending
+        if ":" in normalized:
+            return normalized.rsplit(":", 1)[0] in self._pending
+        return False
 
     def pending_ids(self):
         return tuple(sorted(self._pending))

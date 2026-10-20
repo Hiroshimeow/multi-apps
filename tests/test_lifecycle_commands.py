@@ -42,6 +42,27 @@ class BlockingManager:
 
 
 class LifecycleCommandControllerTests(unittest.TestCase):
+    def test_targeted_stop_requires_a_targeted_manager_method(self):
+        controller = LifecycleCommandController()
+        manager = BlockingManager("demo")
+        try:
+            self.assertFalse(controller.request_stop(manager, run_id="run-001"))
+            self.assertEqual(manager.calls, 0)
+        finally:
+            manager.release.set()
+            controller.shutdown()
+
+    def test_app_wide_pending_with_colon_id_blocks_instance_key(self):
+        controller = LifecycleCommandController()
+        manager = BlockingManager("team:worker")
+        try:
+            self.assertTrue(controller.request_stop(manager))
+            self.assertTrue(manager.started.wait(timeout=1))
+            self.assertTrue(controller.is_pending("team:worker:run-001"))
+        finally:
+            manager.release.set()
+            controller.shutdown()
+
     def test_stop_is_nonblocking_deduplicated_and_gui_heartbeat_continues(self):
         controller = LifecycleCommandController()
         manager = BlockingManager("demo")

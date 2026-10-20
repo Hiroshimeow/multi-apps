@@ -1,5 +1,6 @@
 import os
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -11,6 +12,7 @@ MAX_TAIL_LINES = 5000
 MIN_READ_BYTES = 1024
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MAX_READ_BYTES = 8 * 1024 * 1024
+DEFAULT_CACHE_ENTRIES = 32
 
 
 class LogSnapshotState(StrEnum):
@@ -42,28 +44,60 @@ class LogReader(Protocol):
 
 
 class BoundedLogReader:
-    def __init__(self, *, opener=open):
+    def __init__(self, *, opener=open, max_cache_entries: int = DEFAULT_CACHE_ENTRIES):
         self._opener = opener
+        self._max_cache_entries = max(1, int(max_cache_entries))
         self._cache_lock = threading.Lock()
+        self._cache: OrderedDict[tuple, LogSnapshot] = OrderedDict()
         self._cache_key = None
         self._cache_snapshot = None
 
     def _get_cached(self, key):
         with self._cache_lock:
-            if key == self._cache_key:
-                return self._cache_snapshot
+            snapshot = self._cache.get(key)
+            if snapshot is not None:
+                self._cache.move_to_end(key)
+                self._cache_key = key
+                self._cache_snapshot = snapshot
+                return snapshot
         return None
 
     def _store_cached(self, key, snapshot):
+        canonical = key[0]
+        max_lines = key[1]
+        max_bytes = key[2]
         with self._cache_lock:
+            stale_keys = [
+                existing_key
+                for existing_key in self._cache
+                if existing_key[0] == canonical
+                and existing_key[1] == max_lines
+                and existing_key[2] == max_bytes
+                and existing_key != key
+            ]
+            for stale_key in stale_keys:
+                self._cache.pop(stale_key, None)
+            self._cache[key] = snapshot
+            self._cache.move_to_end(key)
+            while len(self._cache) > self._max_cache_entries:
+                self._cache.popitem(last=False)
             self._cache_key = key
             self._cache_snapshot = snapshot
         return snapshot
 
-    def _clear_cache(self):
+    def _clear_cache(self, canonical: str | None = None):
         with self._cache_lock:
-            self._cache_key = None
-            self._cache_snapshot = None
+            if canonical is None:
+                self._cache.clear()
+                self._cache_key = None
+                self._cache_snapshot = None
+                return
+            stale = [key for key in self._cache if key[0] == canonical]
+            for key in stale:
+                self._cache.pop(key, None)
+            if self._cache_key is not None and self._cache_key[0] == canonical:
+                self._cache_key = None
+                self._cache_snapshot = None
 
     @staticmethod
     def _validate_int(name, value, minimum, maximum):
@@ -95,10 +129,10 @@ class BoundedLogReader:
         try:
             handle = self._opener(canonical, "rb")
         except FileNotFoundError:
-            self._clear_cache()
+            self._clear_cache(canonical)
             return LogSnapshot(path=canonical, state=LogSnapshotState.MISSING)
         except OSError as exc:
-            self._clear_cache()
+            self._clear_cache(canonical)
             return LogSnapshot(
                 path=canonical,
                 state=LogSnapshotState.UNREADABLE,
@@ -150,7 +184,7 @@ class BoundedLogReader:
                 handle.seek(read_start)
                 raw = handle.read(read_length)
         except OSError as exc:
-            self._clear_cache()
+            self._clear_cache(canonical)
             return LogSnapshot(
                 path=canonical,
                 state=LogSnapshotState.UNREADABLE,
