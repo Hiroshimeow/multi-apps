@@ -7,6 +7,8 @@ Status: **Provisioned and externally reachable (2026-11-20)**. Cloudflare OTP an
 - Recommended: `https://hcu-lab.cloudflareaccess.com` -> **G6 Browser RDP** / **g6-desktop**.
 - Direct RDP URL: `https://rdp.hcu-lab.me/rdp/6befdb11-9342-4bda-8c0c-bf0dd5f0ac22/127.0.0.1/3389`
 - Open from the company computer in any modern Chromium browser. No Tailscale, WARP, RDP client, or plugin is required on the company computer.
+- **Do not open `https://rdp.hcu-lab.me/` alone.** Cloudflare returns `Unable to find your RDP target!` because this root URL omits the VNET, IP and port. The direct URL above includes all three and its Cloudflare login redirect preserves `/rdp/<vnet>/<ip>/<port>`.
+- In multi-run-apps the `g6-rdp-open` shortcut opens the correct deep link. This shortcut opens on G6 itself; for the company computer copy/paste the deep link shown above.
 - Cloudflare login: owner account email -> One-Time PIN. Windows login: `DESKTOP-B5E4IUE\admin` and its Windows account **password** (not Windows Hello PIN).
 
 ## Architecture

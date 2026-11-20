@@ -25,11 +25,15 @@ Check 'RDP port 3389 listening' ($null -ne $tcp)
 Check 'RDP NLA enabled' ($null -ne $nla -and $nla.UserAuthentication -eq 1)
 Check 'RDP TLS enabled' ($null -ne $nla -and $nla.SecurityLayer -ge 1)
 
+$browserUrl = 'https://rdp.hcu-lab.me/rdp/6befdb11-9342-4bda-8c0c-bf0dd5f0ac22/127.0.0.1/3389'
 try {
-    $status = (& curl.exe --silent --output NUL --write-out '%{http_code}' --max-time 10 --head 'https://rdp.hcu-lab.me/').Trim()
-    Check 'Public hostname protected by Cloudflare Access' ($LASTEXITCODE -eq 0 -and $status -eq '302')
+    $redirect = (& curl.exe --silent --output NUL --write-out '%{redirect_url}' --max-time 10 --head $browserUrl).Trim()
+    $curlOk = $LASTEXITCODE -eq 0
+    $match = [regex]::Match($redirect, '(?:[?&])redirect_url=([^&]+)')
+    $targetPath = [uri]::UnescapeDataString($match.Groups[1].Value)
+    Check 'Cloudflare Access preserves RDP target URL' ($curlOk -and $match.Success -and $targetPath -eq ([uri]$browserUrl).AbsolutePath)
 } catch {
-    Check 'Public hostname protected by Cloudflare Access' $false
+    Check 'Cloudflare Access preserves RDP target URL' $false
 }
 
 if ($env:CLOUDFLARE_API_TOKEN) {
@@ -44,7 +48,8 @@ if ($env:CLOUDFLARE_API_TOKEN) {
     Write-Output 'Cloudflare tunnel API check: skipped (API token unavailable)'
 }
 
-Write-Output 'Browser URL: https://rdp.hcu-lab.me'
+Write-Output "Browser URL (target included): $browserUrl"
+Write-Output 'Note: Opening https://rdp.hcu-lab.me alone does not select an RDP target.'
 Write-Output 'Note: Authentication to Windows still requires an interactive RDP login test.'
-if ($OpenAccess) { Start-Process 'https://hcu-lab.cloudflareaccess.com' }
+if ($OpenAccess) { Start-Process $browserUrl }
 if ($failed) { exit 1 }
