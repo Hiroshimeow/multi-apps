@@ -183,3 +183,16 @@ apps:
     args_edit: false
     close_timeout: 5.0
     os: "win11"
+
+  # Device-specific read-only diagnostic. The actual connector uses a Windows task.
+  - id: "g6-rdp-health"
+    name: "G6 RDP / Cloudflare Health"
+    path: "./"
+    command: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "lib/g6-rdp-health.ps1"'
+    args: []
+    enabled: false
+    auto_start: false
+    multi_run: false
+    args_edit: false
+    close_timeout: 5.0
+    os: "win11"
