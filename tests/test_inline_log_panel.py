@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
 from unittest.mock import MagicMock
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFrame
@@ -65,6 +65,54 @@ class InlineLogPanelWidgetTests(unittest.TestCase):
         self.assertEqual(self.panel.filter_label.buddy(), self.panel.filter_edit)
         self.assertEqual(self.panel.lines_label.buddy(), self.panel.line_count)
         self.assertIn("!term excludes", self.panel.filter_edit.toolTip())
+
+    def test_compact_log_toolbar_fits_pinned_width_without_clipping(self):
+        self.panel.resize(520, 220)
+        self.panel.set_source_name("Copy-Content")
+        self.panel.set_stream("combined")
+        self.panel.set_pin_state(True)
+        self.panel.set_runtime_metadata({
+            "port": "9999", "args": '--port 9999 --root "C:/Long Path"',
+            "command": "uv run main.py", "pid": "24776", "run_id": "run-123",
+        })
+        self.panel.show()
+        QApplication.processEvents()
+
+        for widget in (
+            self.panel.meta_port,
+            self.panel.meta_args,
+            self.panel.meta_pid,
+            self.panel.source_label,
+            self.panel.stream_label,
+            self.panel.state_label,
+            self.panel.pin_button,
+            self.panel.filter_label,
+            self.panel.filter_edit,
+            self.panel.lines_label,
+            self.panel.line_count,
+        ):
+            with self.subTest(widget=widget.objectName() or type(widget).__name__):
+                self.assertTrue(widget.isVisible())
+                top_left = widget.mapTo(self.panel, QPoint(0, 0))
+                self.assertGreaterEqual(top_left.x(), 0)
+                self.assertGreaterEqual(top_left.y(), 0)
+                self.assertLessEqual(top_left.x() + widget.width(), self.panel.width())
+                self.assertLessEqual(top_left.y() + widget.height(), self.panel.height())
+        self.assertGreaterEqual(self.panel.log_view.height(), 50)
+
+    def test_long_source_name_elides_but_keeps_full_tooltip(self):
+        source = "Lantern-" + "very-long-name-" * 15
+        self.panel.set_source_name(source)
+        self.panel.show()
+        QApplication.processEvents()
+        self.assertEqual(self.panel.source_label.toolTip(), source)
+        self.assertLessEqual(
+            self.panel.source_label.fontMetrics().horizontalAdvance(
+                self.panel.source_label.text()
+            ),
+            180,
+        )
+        self.assertNotEqual(self.panel.source_label.text(), source)
 
     def test_ready_filter_highlights_and_copy_plain_text(self):
         self.panel.show()

@@ -229,11 +229,27 @@ class InlineLogPanel(QFrame):
 
         control_row = QWidget(self)
         self.control_row = control_row
-        control_layout = QHBoxLayout(control_row)
+        control_layout = QVBoxLayout(control_row)
         control_layout.setContentsMargins(0, 0, 0, 0)
-        control_layout.setSpacing(PANEL_SPACING)
+        control_layout.setSpacing(2)
 
-        self.source_label = QLabel("", control_row)
+        # Keep every control usable at the normal 520-620px log-window width.
+        # One wide toolbar used to exceed 800px whenever the app name, Live
+        # status and UNPIN button were visible, clipping its right-hand side.
+        identity_row = QWidget(control_row)
+        identity_layout = QHBoxLayout(identity_row)
+        identity_layout.setContentsMargins(0, 0, 0, 0)
+        identity_layout.setSpacing(PANEL_SPACING)
+        filter_row = QWidget(control_row)
+        filter_layout = QHBoxLayout(filter_row)
+        filter_layout.setContentsMargins(0, 0, 0, 0)
+        filter_layout.setSpacing(PANEL_SPACING)
+
+        self.source_label = QLabel("", identity_row)
+        self.source_label.setMaximumWidth(180)
+        self.source_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
         self.source_label.setAccessibleName("Log source")
         self.source_label.hide()
         self.stream_label = QLabel("stdout", control_row)
@@ -266,14 +282,17 @@ class InlineLogPanel(QFrame):
             QSizePolicy.Policy.Fixed,
         )
 
-        control_layout.addWidget(self.source_label)
-        control_layout.addWidget(self.stream_label)
-        control_layout.addWidget(self.filter_label)
-        control_layout.addWidget(self.filter_edit, 1)
-        control_layout.addWidget(self.lines_label)
-        control_layout.addWidget(self.line_count)
-        control_layout.addWidget(self.state_label)
-        control_layout.addWidget(self.pin_button)
+        identity_layout.addWidget(self.source_label)
+        identity_layout.addWidget(self.stream_label)
+        identity_layout.addStretch(1)
+        identity_layout.addWidget(self.state_label)
+        identity_layout.addWidget(self.pin_button)
+        filter_layout.addWidget(self.filter_label)
+        filter_layout.addWidget(self.filter_edit, 1)
+        filter_layout.addWidget(self.lines_label)
+        filter_layout.addWidget(self.line_count)
+        control_layout.addWidget(identity_row)
+        control_layout.addWidget(filter_row)
 
         self.log_view = QPlainTextEdit(self)
         self.log_view.setAccessibleName("Live log text")
@@ -315,7 +334,13 @@ class InlineLogPanel(QFrame):
 
     def set_source_name(self, name):
         value = str(name or "").strip()
-        self.source_label.setText(value)
+        self.source_label.setText(
+            self.source_label.fontMetrics().elidedText(
+                value, Qt.TextElideMode.ElideRight, 175
+            )
+        )
+        self.source_label.setToolTip(value)
+        self.source_label.setAccessibleDescription(value)
         self.source_label.setVisible(bool(value))
 
     def set_runtime_metadata(self, data):
