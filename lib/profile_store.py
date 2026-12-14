@@ -11,6 +11,9 @@ from pathlib import Path
 
 import yaml
 
+from .profile_policy import MAX_PROFILES_PER_APP, newest_profiles, profile_auto_start
+
+
 # The launcher never writes the whole YAML file through safe_dump. That would
 # silently destroy user comments and unrelated formatting.
 _SAVE_LOCK = threading.RLock()
@@ -78,7 +81,7 @@ def _profiles_block(profiles, indentation):
 
 
 def save_launch_profile(
-    config_path, app_id, *, args, auto_run, profile_id=None
+    config_path, app_id, *, args, auto_start, profile_id=None
 ):
     """Atomically update just one app's YAML profile block, preserving the rest.
 
@@ -107,6 +110,9 @@ def save_launch_profile(
         for entry in profiles:
             if not isinstance(entry, dict) or not _SAFE_ID.fullmatch(str(entry.get("id", ""))):
                 raise ValueError("Unsupported profile entry")
+        # Old YAML may contain more than four entries. Keep only its newest
+        # four without altering live runs; successful saves persist this cap.
+        profiles = newest_profiles(profiles)
 
         match_idx = next(
             (i for i, item in enumerate(profiles) if item["id"] == chosen),
@@ -120,20 +126,31 @@ def save_launch_profile(
                 None,
             )
         if match_idx is None:
+            # New manual launch: one new saved profile per unique argument set.
+            # FIFO eviction affects saved choices only, never existing processes.
+            if len(profiles) >= MAX_PROFILES_PER_APP:
+                profiles.pop(0)
             chosen = _profile_id(args, {str(item["id"]) for item in profiles})
-            profiles.append({"id": chosen, "args": args, "auto_run": bool(auto_run)})
+            new_profile = {"id": chosen, "args": args}
+            if auto_start is not None:
+                new_profile["auto_start"] = bool(auto_start)
+            profiles.append(new_profile)
             match_idx = len(profiles) - 1
         else:
             chosen = str(profiles[match_idx]["id"])
             profiles[match_idx]["args"] = args
-            profiles[match_idx]["auto_run"] = bool(auto_run)
+            # None means preserve inheritance/previous explicit override.
+            if auto_start is not None:
+                profiles[match_idx]["auto_start"] = bool(auto_start)
 
-        if not raw_app.get("multi_run", False) and bool(auto_run):
-            # Selecting Auto run on another single-run profile automatically
+        if not raw_app.get("multi_run", False) and profile_auto_start(
+            profiles[match_idx], raw_app.get("auto_start", False)
+        ):
+            # Selecting Auto start on another single-run profile automatically
             # moves the setting, instead of blocking a normal UI action.
             for profile_index, profile in enumerate(profiles):
                 if profile_index != match_idx:
-                    profile["auto_run"] = False
+                    profile["auto_start"] = False
 
         lines = original.splitlines(keepends=True)
         key_nodes = [(key, value) for key, value in node.value

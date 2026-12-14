@@ -32,13 +32,24 @@
 #                     args: ['--prompt "Review this repository"']
 #                   Launcher không có adapter riêng cho provider và không gọi API.
 #   enabled       : true = hiển thị/cho phép điều khiển; false = bỏ qua trong UI.
-#   auto_start    : true = tự Start sau khi launcher reconcile runtime hiện có.
+#   auto_start    : giá trị Auto start MẶC ĐỊNH ở app cha; nếu có profiles thì
+#                   từng child khai báo auto_start sẽ GHI ĐÈ mặc định này.
+#                   Child không khai báo auto_start sẽ kế thừa từ cha.
+#                   Child auto_start: false sẽ không tự chạy dù cha true.
+#   profiles      : tối đa 4 profile child {id,args,auto_start?}.
+#                   2-4 profile: popup có danh sách xổ để chọn/sửa/chạy.
+#                   Start với args mới tự lưu thành profile; nếu đủ 4 thì
+#                   thay profile cũ nhất (FIFO), không dừng process đang chạy.
+#                   Nếu có profiles, không auto chạy thêm args của app cha.
 #   multi_run     : true = cho phép nhiều lần Start thủ công cùng app.
 #                   Auto-start vẫn không tạo duplicate run đã được khôi phục.
 #   environment   : optional override "app" hoặc "launcher".
 #                   "app" dùng môi trường riêng của repo; "launcher" dùng env của multi-run.
-#   args_edit     : true = Start thủ công từ tray mở hộp sửa args cho riêng run mới.
-#                   Auto-start, CLI và TUI luôn dùng `args` trong YAML.
+#   args_edit     : true = Start thủ công từ tray mở hộp sửa args.
+#                   Popup tự lưu tối đa 4 profile; profile mới thay profile cũ nhất
+#                   khi đã đủ 4, profile đã chọn thì chỉnh tại chỗ.
+#                   Auto start dùng args riêng của từng profile nếu có.
+#                   CLI/TUI Start thủ công dùng args cấp app.
 #   close_timeout : số giây graceful Stop trước khi force-close toàn bộ process tree;
 #                   phải lớn hơn 0.
 #   os            : string hoặc list; hỗ trợ win, windows, win10, win11, linux,
@@ -208,3 +219,23 @@ apps:
     args_edit: false
     close_timeout: 5.0
     os: "win11"
+
+
+# Ví dụ (bỏ dấu # nếu thêm thành app): 2 child, chỉ port 9999 Auto start.
+# App cha auto_start: true làm mặc định; child 9998 false ghi đè.
+# - id: "lantern"
+#   name: "Lantern"
+#   path: "C:/Users/DuongNH66/Desktop/git/lantern"
+#   command: "uv run main.py"
+#   args: []
+#   enabled: true
+#   auto_start: true
+#   multi_run: true
+#   args_edit: true
+#   profiles:
+#     - id: "port-9999"
+#       args: ['--port 9999 --root "C:/Users/DuongNH66/Desktop/git"']
+#       auto_start: true
+#     - id: "port-9998"
+#       args: ['--port 9998 --root "C:/Users/DuongNH66/Desktop/git"']
+#       auto_start: false

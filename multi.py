@@ -22,6 +22,7 @@ try:
         QLineEdit,
         QComboBox,
         QCheckBox,
+        QPushButton,
         QHBoxLayout,
         QMessageBox,
     )
@@ -47,6 +48,7 @@ except ImportError:
     QLineEdit = object  # type: ignore[assignment,misc]
     QComboBox = object  # type: ignore[assignment,misc]
     QCheckBox = object  # type: ignore[assignment,misc]
+    QPushButton = object  # type: ignore[assignment,misc]
     QHBoxLayout = object  # type: ignore[assignment,misc]
     QMessageBox = object  # type: ignore[assignment,misc]
     QCursor = object  # type: ignore[assignment,misc]
@@ -70,6 +72,7 @@ except ImportError:
 
 # Import from modular library
 from lib.core import AppController
+from lib.profile_policy import newest_profiles, profile_auto_start
 from lib.runners.command_runner import CommandRunner
 from lib.runtime.single_instance import SingleInstanceLock
 from lib.ui.app_tools import AppToolService
@@ -157,17 +160,33 @@ class ArgsEditDialog(QDialog):
         super().__init__(parent)
         self.model = ArgsEditModel(app_config)
         self._base_args = CommandRunner.args_text(app_config.get("args", []))
-        self._profiles = list(app_config.get("profiles") or [])
+        self._profiles = newest_profiles(list(app_config.get("profiles") or []))
+        self._app_auto_start = bool(app_config.get("auto_start", False))
+        self._auto_start_user_changed = False
         self.setWindowTitle(f"Start {app_config['name']}")
-        self.setMinimumWidth(510)
+        self.setMinimumWidth(460)
 
         layout = QVBoxLayout(self)
         self.profile_select = QComboBox(self)
         self.profile_select.setAccessibleName("Launch profile")
-        self.profile_select.addItem("New profile", None)
+        self.profile_select.setToolTip("Choose a saved profile, or use New profile to save new arguments.")
+        self.profile_select.addItem("+ New profile", None)
         for profile in self._profiles:
             self.profile_select.addItem(str(profile["id"]), str(profile["id"]))
+        # A dropdown only adds value once there are multiple saved profiles.
+        # With one saved profile, show its name and a compact New/Use action.
+        self.profile_select.setVisible(len(self._profiles) > 1)
         layout.addWidget(self.profile_select)
+        single_row = QHBoxLayout()
+        self.profile_single_label = QLabel("", self)
+        self.profile_new_button = QPushButton("New profile", self)
+        single_row.addWidget(self.profile_single_label)
+        single_row.addStretch(1)
+        single_row.addWidget(self.profile_new_button)
+        layout.addLayout(single_row)
+        self.profile_single_label.setVisible(len(self._profiles) == 1)
+        self.profile_new_button.setVisible(len(self._profiles) == 1)
+        self.profile_new_button.clicked.connect(self._toggle_single_profile)
         layout.addWidget(QLabel("Arguments"))
 
         self.args_input = QLineEdit(self.model.args_text)
@@ -185,14 +204,13 @@ class ArgsEditDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
-        self.auto_run_checkbox = QCheckBox("Auto run", self)
-        self.auto_run_checkbox.setToolTip(
+        self.auto_start_checkbox = QCheckBox("Auto start", self)
+        self.auto_start_checkbox.setToolTip(
             "Automatically launch this profile when the launcher starts."
         )
-        self.auto_run_checkbox.setChecked(
-            bool(app_config.get("auto_start", False)) and not self._profiles
-        )
-        actions.addWidget(self.auto_run_checkbox)
+        self.auto_start_checkbox.setChecked(self._app_auto_start)
+        self.auto_start_checkbox.clicked.connect(self._mark_auto_start_edited)
+        actions.addWidget(self.auto_start_checkbox)
         actions.addStretch(1)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -208,28 +226,69 @@ class ArgsEditDialog(QDialog):
         self.profile_select.currentIndexChanged.connect(self._select_profile)
         if self._profiles:
             self.profile_select.setCurrentIndex(len(self._profiles))
+        self._update_single_profile_controls()
         self._update_preview(self.args_input.text())
         self.args_input.selectAll()
         self.args_input.setFocus()
 
+    def _mark_auto_start_edited(self, _checked):
+        self._auto_start_user_changed = True
+
+    def _toggle_single_profile(self):
+        if len(self._profiles) != 1:
+            return
+        self.profile_select.setCurrentIndex(
+            1 if self.profile_id() is None else 0
+        )
+
+    def _update_single_profile_controls(self):
+        if len(self._profiles) != 1:
+            return
+        saved = self.profile_id() is not None
+        self.profile_single_label.setText(
+            f"Profile: {self._profiles[0]['id']}" if saved else "New profile"
+        )
+        self.profile_new_button.setText(
+            "New profile" if saved else "Use saved profile"
+        )
+
     def _select_profile(self, _index):
+        self._auto_start_user_changed = False
         profile_id = self.profile_id()
+        self._update_single_profile_controls()
         profile = next(
             (item for item in self._profiles if str(item.get("id")) == profile_id),
             None,
         )
         if profile is None:
             self.args_input.setText(self._base_args)
-            self.auto_run_checkbox.setChecked(False)
+            self.auto_start_checkbox.setChecked(self._app_auto_start)
             return
         self.args_input.setText(CommandRunner.args_text(profile.get("args") or []))
-        self.auto_run_checkbox.setChecked(bool(profile.get("auto_run", False)))
+        self.auto_start_checkbox.setChecked(
+            profile_auto_start(profile, self._app_auto_start)
+        )
 
     def profile_id(self):
         return self.profile_select.currentData()
 
-    def auto_run(self):
-        return self.auto_run_checkbox.isChecked()
+    def auto_start(self):
+        return self.auto_start_checkbox.isChecked()
+
+    def auto_start_setting(self):
+        """Preserve inheritance unless a user changes the child checkbox."""
+        profile_id = self.profile_id()
+        selected = next(
+            (p for p in self._profiles if str(p.get("id")) == profile_id),
+            None,
+        )
+        if (
+            selected is not None
+            and "auto_start" not in selected
+            and not self._auto_start_user_changed
+        ):
+            return None
+        return self.auto_start()
 
     def _update_preview(self, value):
         self.model.set_args_text(value)
@@ -341,7 +400,7 @@ class AppManager:
                     saved = self.controller.save_launch_profile(
                         self.name,
                         args_override,
-                        bool(dialog.auto_run()),
+                        dialog.auto_start_setting(),
                         dialog.profile_id(),
                     )
                     if isinstance(saved, tuple) and len(saved) == 2:
@@ -710,7 +769,9 @@ class SystemTrayApp(QSystemTrayIcon):
                         print(f"  -> Skipping {mgr.name}: orphaned run must be recovered first")
                         continue
                     for profile in profiles:
-                        if not profile.get("auto_run", False):
+                        if not profile_auto_start(
+                            profile, app_config.get("auto_start", False)
+                        ):
                             continue
                         args = list(profile.get("args") or [])
                         if any(

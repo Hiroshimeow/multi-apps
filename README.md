@@ -60,9 +60,15 @@ acquire single-instance lock
 -> evaluate auto_start
 ```
 
-`auto_start: true` chỉ tạo run khi app đang thực sự `Stopped` sau reconciliation. Một run đã khôi phục ở `Starting`, `Running`, `Stopping` hoặc `Orphaned` sẽ chặn duplicate auto-start, kể cả khi `multi_run: true`.
+Sau khi khôi phục các phiên cũ, Auto start chỉ tạo phiên mới khi **chưa có phiên cùng app và args** ở trạng thái `Starting`, `Running`, `Stopping` hoặc `Orphaned`. Với `multi_run: true`, mỗi profile khác args có thể được khởi động độc lập, nhưng không tự tạo phiên trùng.
 
-`multi_run` cho phép tạo thêm run thủ công. Với `profiles` đã lưu, launcher chỉ tự Start các profile có `auto_run: true` và chưa có run tương ứng theo args; mỗi profile có thể cấu hình cổng riêng. Khi có profile, cờ `auto_start` cấp app cũ không tạo thêm run khác. Để tránh tranh chấp, một app `multi_run: false` chỉ cho phép một profile Auto run.
+`auto_start` là **một cơ chế duy nhất** ở cả app cha và child profile:
+- Nếu không có `profiles`, `auto_start` của app cha quyết định có tự Start một phiên với `args` cấp app hay không.
+- Nếu có `profiles`, mỗi profile tương ứng một child khi chạy. `profiles[].auto_start` **ghi đè** `auto_start` của app cha, kể cả khi đặt `false`. Profile không khai báo cờ sẽ **kế thừa** cờ của app cha.
+- **Không tạo thêm child ngầm** từ `args` cấp app khi đã có profiles. Chỉ các profile có giá trị hiệu lực `true` mới được Start, và chỉ khi chưa có phiên đang Starting/Running/Stopping/Orphaned với cùng `args`.
+- `multi_run: true` cho phép nhiều child độc lập; `multi_run: false` chỉ được có một profile Auto start hiệu lực. Khi lưu một profile `auto_start: true` trong chế độ single-run, các profile còn lại được đặt `false`.
+- Chỉ dùng tên `auto_start` ở app và từng profile; không có cơ chế tự khởi động thứ hai.
+
 
 Các nguồn Start từ tray, auto-start, CLI và TUI đi qua cùng một reservation path. Với non-`multi_run`, launcher giữ app lock ngắn chỉ đến khi run `Starting` đã được ghi bền vững, nên hai request đồng thời hội tụ thành đúng một run. `multi_run: true` vẫn cho phép nhiều Start chủ động có chủ đích.
 
@@ -114,11 +120,11 @@ uv run main.py --repo E:/python_project --port 8000
 | `command` | bắt buộc | Câu lệnh chạy qua shell hệ thống. |
 | `args` | `[]` | Chuỗi hoặc danh sách fragment nối nguyên văn vào command. Dùng field này cho flag/option/positional argument; không có field `params`. |
 | `enabled` | `true` | Cho phép app xuất hiện và được điều khiển. |
-| `auto_start` | `false` | Tự Start một lần sau reconciliation nếu không có run active/orphaned. |
+| `auto_start` | `false` | Mặc định Auto start của app; từng `profiles[].auto_start` có thể ghi đè, vắng mặt thì kế thừa. |
 | `multi_run` | giá trị global | Cho phép các thao tác Start chủ động tạo nhiều run và tách dòng riêng trên dashboard khi có nhiều instance đang chạy. |
 | `environment` | giá trị global | `app`: environment sạch theo repo/working directory; `launcher`: kế thừa environment của multi-run-apps. |
-| `args_edit` | `false` | Start thủ công mở popup có chọn profile, sửa args và checkbox Auto run cạnh OK/Cancel. Khi `false`, Start trực tiếp không popup. |
-| `profiles` | không khai báo | Danh sách profile `{id, args, auto_run}` cho mỗi biến thể Start. Được lưu nguyên tử trong YAML, có backup trong `.runtime/config-backups/`. |
+| `args_edit` | `false` | Start thủ công mở popup có chọn profile, sửa args và checkbox Auto start cạnh OK/Cancel. Khi `false`, Start trực tiếp không popup. |
+| `profiles` | không khai báo | Tối đa **4** profile `{id, args, auto_start?}` / app. `auto_start` thiếu thì kế thừa cha, `false` ghi đè cha. Chạy args mới tự lưu; khi đầy, thay profile cũ nhất. Có backup YAML trong `.runtime/config-backups/`. |
 | `close_timeout` | `5.0` giây | Thời gian graceful Stop trước khi force-close complete tree. Phải lớn hơn 0. |
 | `os` | mọi OS hỗ trợ | Lọc theo `win`, `windows`, `win10`, `win11`, `linux`, `ubuntu` hoặc `debian`. |
 
@@ -197,11 +203,13 @@ Cùng cơ chế này dùng được cho CLI bất kỳ, không cần adapter ri�
 
 Khi `args_edit: true`, nút **Start** trong tray GUI mở argument editor:
 
-- Có danh sách profile đã lưu và lựa chọn New profile. Args của profile được chọn được nạp lại, không cần nhập đi nhập lại;
-- Checkbox **Auto run** nằm cùng hàng với **OK / Cancel**. Chỉ nhấn OK mới ghi profile `{id,args,auto_run}` vào `setting.yaml`, lưu bản sao ở `.runtime/config-backups/` và khởi chạy;
+- Chưa có profile: nhập args và Start để tự tạo profile đầu tiên. Có một profile: hiện tên profile kèm nút **New profile**; có từ hai profile: hiện danh sách xổ để chọn profile hoặc **+ New profile**.
+- Chọn profile đã lưu rồi nhấn **OK** để chạy ngay, hoặc sửa args rồi nhấn **OK** để cập nhật đúng profile đó. Chọn **New profile** để tự lưu cấu hình mới khi chạy. Cùng args đã lưu sẽ sử dụng lại profile tương ứng, tránh tạo bản trùng.
+- **Mỗi app tối đa 4 profile.** Nếu chạy với bộ args mới khi đã đủ 4, profile **cũ nhất trong danh sách** bị thay bằng profile mới (FIFO). Đây chỉ là thay cấu hình đã lưu, không dừng app con đang hoạt động.
+- Checkbox **Auto start** nằm cùng hàng với **OK / Cancel**. App cha cung cấp giá trị mặc định; cờ được chọn riêng ở child sẽ ghi đè. Profile không có cờ riêng vẫn kế thừa mặc định sau khi chạy hoặc chỉnh args. Chỉ nhấn OK mới ghi YAML và tạo bản sao ở `.runtime/config-backups/`.
 - Preview dùng cùng formatter với runtime, giữ nguyên quote, pipe và shell operator;
 - Cancel không ghi YAML, không tạo run. Nếu lưu lỗi thì không Start;
-- CLI/TUI vẫn dùng `args` cấp app. Auto-start của GUI có thể khởi chạy nhiều profile có `auto_run: true`.
+- CLI/TUI dùng `args` cấp app khi Start thủ công; **Auto start của GUI** dùng args của từng profile nếu có profiles. `multi_run: true` cho phép nhiều child cùng app.
 
 `args_edit: false` bỏ qua popup và vẫn Start trực tiếp. Tính năng tự lưu profile chỉ bật khi có dialog. Cấu hình cũ không có `profiles` tiếp tục hoạt động như trước.
 
@@ -211,18 +219,23 @@ Ví dụ hai cổng riêng trong một app:
 - id: lantern
   name: Lantern
   path: "C:/Users/DuongNH66/Desktop/git/lantern"
-  command: "uv run python lan_drive.py"
+  command: "uv run main.py"
   args: []
   enabled: true
+  auto_start: true  # mặc định cho profile nào không khai báo auto_start
   multi_run: true
   args_edit: true
   profiles:
-    - id: port-8001
-      args: ["--port 8001 --config lan_drive_config.local.yaml"]
-      auto_run: true
-    - id: port-8002
-      args: ["--port 8002 --config lan_drive_config.local.yaml"]
-      auto_run: true
+    - id: port-9999
+      args: ['--port 9999 --root "C:/Users/DuongNH66/Desktop/git"']
+      auto_start: true   # ghi đè trực tiếp, child 9999 được chạy
+    - id: port-9998
+      args: ['--port 9998 --root "C:/Users/DuongNH66/Desktop/git"']
+      auto_start: false  # ghi đè, child 9998 KHÔNG tự chạy
+    - id: port-9997
+      args: ['--port 9997 --root "C:/Users/DuongNH66/Desktop/git"']
+      # không khai báo auto_start => kế thừa true từ cha; tự chạy
+
 ```
 
 Đừng lặp cùng một tham số trong cả `command` và `args` vì launcher ghép chúng nguyên văn.

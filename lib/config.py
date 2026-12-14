@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from .utils import is_linux, is_windows, print_error, print_warning, resolve_path
+from .profile_policy import newest_profiles
 
 DEFAULT_CONFIG_PATH = "setting.yaml"
 DEFAULT_GLOBAL_CONFIG = {
@@ -152,7 +153,7 @@ class ConfigManager:
         if "profiles" in raw_app:
             profiles = []
             seen_profiles = set()
-            for item in raw_app.get("profiles") or []:
+            for item in newest_profiles(raw_app.get("profiles") or []):
                 if not isinstance(item, dict):
                     continue
                 profile_id = str(item.get("id") or "").strip()
@@ -163,11 +164,14 @@ class ConfigManager:
                     profile_args = [profile_args]
                 if not isinstance(profile_args, list):
                     continue
-                profiles.append({
+                profile = {
                     "id": profile_id,
                     "args": [str(part) for part in profile_args if str(part).strip()],
-                    "auto_run": bool(item.get("auto_run", False)),
-                })
+                }
+                # Missing child override inherits app Auto start at runtime.
+                if "auto_start" in item:
+                    profile["auto_start"] = bool(item["auto_start"])
+                profiles.append(profile)
                 seen_profiles.add(profile_id)
             app["profiles"] = profiles
         return app

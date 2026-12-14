@@ -1,5 +1,6 @@
 from .config import ConfigManager
 from .profile_store import save_launch_profile as persist_launch_profile
+from .profile_policy import profile_auto_start
 from .runners.command_runner import CommandRunner
 from .session.subprocess_session import SubprocessSessionManager
 from .session.tmux_session import TmuxSessionManager
@@ -89,13 +90,13 @@ class AppController:
             return prune(keep_per_app=keep_per_app, delete_logs=delete_logs)
         return 0
 
-    def save_launch_profile(self, app_name, args, auto_run, profile_id=None):
+    def save_launch_profile(self, app_name, args, auto_start, profile_id=None):
         app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
         if not app:
             raise ValueError(f"App {app_name!r} not found")
         saved, profiles = persist_launch_profile(
             self.config_manager.config_path,
-            str(app["id"]), args=args, auto_run=auto_run, profile_id=profile_id,
+            str(app["id"]), args=args, auto_start=auto_start, profile_id=profile_id,
         )
         # Keep current AppManager references up to date without touching processes.
         app["profiles"] = profiles
@@ -106,7 +107,10 @@ class AppController:
         if not app or not app.get("enabled", True):
             return False
         if app.get("profiles"):
-            return any(profile.get("auto_run", False) for profile in app["profiles"])
+            return any(
+                profile_auto_start(profile, app["auto_start"])
+                for profile in app["profiles"]
+            )
         if not app.get("auto_start", False):
             return False
         return self.get_app_status(app_name).get("status") in {"STOPPED", "FAILED"}
