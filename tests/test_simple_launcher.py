@@ -371,7 +371,10 @@ class SubprocessSessionTests(unittest.TestCase):
                 "id": "timeout-start",
                 "name": "Timeout Start",
                 "path": str(root),
-                "command": "unused",
+                # This test injects a readiness timeout after launching a
+                # dummy keeper. Use a valid executable so the independent
+                # missing-command preflight does not short-circuit the path.
+                "command": sys.executable,
                 "args": [],
                 "multi_run": False,
                 "close_timeout": 0.1,

@@ -9,6 +9,7 @@ from uuid import uuid4
 from .base import BaseSessionManager
 from ..config import slugify_app_id
 from ..runtime.models import RUN_STATES, RunRecord
+from ..runtime.command_preflight import missing_windows_executable
 from ..runtime.process_client import ProcessClient
 from ..runtime.process_identity import process_matches
 from ..runtime.orphan_recovery import release_verified_orphan
@@ -60,6 +61,15 @@ class SubprocessSessionManager(BaseSessionManager):
                 self.registry.save(record)
 
         run_id = record.run_id
+        if wait_for_ready:
+            # The keeper/Windows bootstrap can be alive before cmd.exe has even
+            # attempted the requested executable. Reject obvious missing
+            # executables before starting any processes, preserving a failed
+            # registry record for CLI diagnostics and postmortem inspection.
+            missing = missing_windows_executable(runner.build_command(), workdir)
+            if missing:
+                self.registry.update(run_id, state="failed", exit_code=127)
+                return False, missing
         try:
             keeper_pid, keeper_created_at = self.client.launch_keeper(run_id)
             record.keeper_pid = keeper_pid

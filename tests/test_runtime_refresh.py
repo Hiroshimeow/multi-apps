@@ -36,7 +36,7 @@ class RuntimeRefreshCoordinatorTests(unittest.TestCase):
                 lambda: None,
             )
             try:
-                self.assertEqual(coordinator.fallback_timer.interval(), 1000)
+                self.assertEqual(coordinator.fallback_timer.interval(), 3000)
             finally:
                 coordinator.stop()
                 coordinator.deleteLater()

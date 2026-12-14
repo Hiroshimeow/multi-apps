@@ -317,8 +317,18 @@ class ProcessKeeper:
                 self.ready_file.unlink()
             except FileNotFoundError:
                 pass
+            # process_bootstrap uses only the standard library. On uv-managed
+            # Windows venvs, Scripts/python.exe may spawn a second redirector
+            # process. Launch the underlying interpreter directly to avoid
+            # one unnecessary Python wrapper per concurrent application.
+            base_executable = getattr(sys, "_base_executable", None)
+            bootstrap_python = (
+                str(base_executable)
+                if base_executable and Path(base_executable).is_file()
+                else sys.executable
+            )
             bootstrap_command = [
-                sys.executable,
+                bootstrap_python,
                 "-m",
                 "lib.runtime.process_bootstrap",
                 "--ready-file",

@@ -111,10 +111,23 @@ def main():
             if not controller.stop_app(app_name, run_id=args.run_id):
                 action_failed = True
         elif args.command == "restart":
-            stopped = controller.stop_app(app_name, run_id=args.run_id)
-            time.sleep(0.5)
-            started = controller.start_app(app_name, wait_for_ready=True)
-            if not stopped or not started:
+            if args.run_id:
+                # An explicit run-id must use its saved command/args and must
+                # never touch another multi_run child.
+                restarted = controller.restart_run(app_name, args.run_id)
+            else:
+                status = controller.get_app_status(app_name).get("status")
+                if status in {"STOPPED", "FAILED"}:
+                    restarted = controller.start_app(app_name, wait_for_ready=True)
+                else:
+                    # Never launch a replacement if Stop failed or the run
+                    # is ORPHANED/uncertain. A fixed sleep does not verify it.
+                    stopped = controller.stop_app(app_name)
+                    restarted = (
+                        controller.start_app(app_name, wait_for_ready=True)
+                        if stopped else False
+                    )
+            if not restarted:
                 action_failed = True
 
     if action_failed:

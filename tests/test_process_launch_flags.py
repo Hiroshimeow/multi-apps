@@ -25,6 +25,14 @@ class WindowsProcessLaunchFlagTests(unittest.TestCase):
                 client = ProcessClient(Path(temp_dir) / ".runtime", Path.cwd())
                 client.launch_keeper("run-1")
 
+            import sys
+            base_python = getattr(sys, "_base_executable", None)
+            expected_python = (
+                str(base_python)
+                if base_python and Path(base_python).is_file()
+                else sys.executable
+            )
+            self.assertEqual(popen.call_args.args[0][0], expected_python)
             creationflags = popen.call_args.kwargs["creationflags"]
             self.assertTrue(creationflags & subprocess.CREATE_NO_WINDOW)
             self.assertTrue(creationflags & subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -87,6 +95,14 @@ class WindowsProcessLaunchFlagTests(unittest.TestCase):
                 keeper._start_managed_process()
 
             argv = popen.call_args.args[0]
+            import sys
+            base_python = getattr(sys, "_base_executable", None)
+            expected_python = (
+                str(base_python)
+                if base_python and Path(base_python).is_file()
+                else sys.executable
+            )
+            self.assertEqual(argv[0], expected_python)
             self.assertIn("--app-id", argv)
             self.assertEqual(argv[argv.index("--app-id") + 1], "demo-app")
             env = popen.call_args.kwargs["env"]

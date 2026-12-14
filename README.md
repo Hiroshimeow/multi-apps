@@ -261,7 +261,7 @@ Runtime records nằm trong `.runtime/` và được ghi atomic. Chúng lưu `ru
 
 `.runtime/hot-index-v1.json` là index dẫn xuất nhỏ chỉ chứa run active và run mới nhất theo app. Status, duplicate check, auto-start, Stop, reconnect và reconciliation đọc index rồi mở đúng run record cần thiết, không quét toàn bộ lịch sử ở hot path. Nếu index thiếu, hỏng, có dirty marker hoặc cũ hơn runtime records, launcher tự rebuild một lần từ các full record. Full run record và process identity đã xác minh vẫn là nguồn sự thật cho Stop và recovery; xóa index không làm mất lịch sử.
 
-Tray chỉ theo dõi runtime khi panel đang hiện: một directory watcher, debounce 100 ms và fallback 1 giây. Khi panel ẩn, watcher không giữ path, các timer status dừng và không có status polling. Pinned log vẫn chỉ chạy reader riêng của chính cửa sổ pin, không kích hoạt global runtime refresh.
+Tray chỉ theo dõi runtime khi panel đang hiện: một directory watcher, debounce 100 ms và fallback 3 giây. Khi panel ẩn, watcher không giữ path, các timer status dừng và không có status polling. Pinned log vẫn chỉ chạy reader riêng của chính cửa sổ pin, không kích hoạt global runtime refresh.
 
 Mỗi run có hai file log riêng:
 

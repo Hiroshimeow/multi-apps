@@ -24,8 +24,17 @@ class ProcessClient:
         self._keepers: dict[str, subprocess.Popen[bytes]] = {}
 
     def launch_keeper(self, run_id: str) -> tuple[int, float]:
+        # Keeper imports are standard-library only. uv-managed Windows
+        # virtualenv redirectors otherwise create an extra process per run.
+        # Use the matching underlying interpreter directly when available.
+        base_executable = getattr(sys, "_base_executable", None)
+        keeper_python = (
+            str(base_executable)
+            if os.name == "nt" and base_executable and Path(base_executable).is_file()
+            else sys.executable
+        )
         command = [
-            sys.executable,
+            keeper_python,
             "-m",
             "lib.runtime.process_keeper",
             "--runtime-dir",
