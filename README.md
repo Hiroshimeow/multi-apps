@@ -324,10 +324,10 @@ uv sync
 Windows tray:
 
 ```powershell
-uv run multi.py
+.\run.bat
 ```
 
-Hoặc chạy `multi_run.vbs` để mở launcher ẩn.
+Hoặc nhấp đúp `multi_run.vbs` để mở launcher ẩn. Cả hai dùng đúng `.venv\Scripts\python.exe` của dự án; nếu chưa có `.venv`, `run.bat` dùng `uv run python multi.py` để tạo môi trường. Không dùng `uv run multi.py` vì uv có thể coi đó là script riêng và không nạp các thư viện dự án. Nếu khởi động ẩn gặp lỗi, xem `.runtime\launcher-startup.log`.
 
 Linux/CLI:
 
