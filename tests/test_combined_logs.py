@@ -36,6 +36,43 @@ class CombinedLogsTests(unittest.TestCase):
             self.assertEqual(result.state, LogSnapshotState.READY)
             self.assertEqual(result.lines, ("[OUT] ready",))
 
+    def test_both_busy_streams_share_the_total_line_budget(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "out.log"
+            err = Path(temp) / "err.log"
+            out.write_text("".join(f"out-{i}\n" for i in range(1, 6)), encoding="utf-8")
+            err.write_text("".join(f"err-{i}\n" for i in range(1, 6)), encoding="utf-8")
+
+            result = read_combined_log(
+                BoundedLogReader(), (str(out), str(err)),
+                max_lines=4, max_bytes=4096,
+            )
+
+            self.assertEqual(
+                result.lines,
+                ("[OUT] out-4", "[OUT] out-5", "[ERR] err-4", "[ERR] err-5"),
+            )
+            self.assertEqual(len(result.lines), 4)
+            self.assertTrue(result.truncated)
+
+    def test_sparse_stream_does_not_waste_the_other_streams_line_budget(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp) / "out.log"
+            err = Path(temp) / "err.log"
+            out.write_text("out-only\n", encoding="utf-8")
+            err.write_text("".join(f"err-{i}\n" for i in range(1, 6)), encoding="utf-8")
+
+            result = read_combined_log(
+                BoundedLogReader(), (str(out), str(err)),
+                max_lines=4, max_bytes=4096,
+            )
+
+            self.assertEqual(
+                result.lines,
+                ("[OUT] out-only", "[ERR] err-3", "[ERR] err-4", "[ERR] err-5"),
+            )
+            self.assertEqual(len(result.lines), 4)
+
     def test_port_metadata_is_configured_not_inferred_from_pid(self):
         manager = SimpleNamespace(
             app_config={"command": "uv run server.py", "args": []},

@@ -17,12 +17,27 @@ def read_combined_log(reader, source, *, max_lines: int, max_bytes: int = DEFAUL
     present = [snap for snap in (out, err) if snap.state == LogSnapshotState.READY]
     if present:
         # Group by stream, do not claim a chronology we cannot establish.
-        lines = tuple(
-            line
-            for tag, snap in (("OUT", out), ("ERR", err))
-            if snap.state == LogSnapshotState.READY
-            for line in (f"[{tag}] {item}" for item in snap.lines)
-        )[-max_lines:]
+        if out.state == LogSnapshotState.READY and err.state == LogSnapshotState.READY:
+            out_count = min(len(out.lines), (max_lines + 1) // 2)
+            err_count = min(len(err.lines), max_lines // 2)
+            remaining = max_lines - out_count - err_count
+            extra_out = min(len(out.lines) - out_count, remaining)
+            out_count += extra_out
+            remaining -= extra_out
+            err_count += min(len(err.lines) - err_count, remaining)
+        elif out.state == LogSnapshotState.READY:
+            out_count = min(len(out.lines), max_lines)
+            err_count = 0
+        else:
+            out_count = 0
+            err_count = min(len(err.lines), max_lines)
+
+        lines = []
+        if out_count:
+            lines.extend(f"[OUT] {item}" for item in out.lines[-out_count:])
+        if err_count:
+            lines.extend(f"[ERR] {item}" for item in err.lines[-err_count:])
+        lines = tuple(lines)
         return LogSnapshot(
             path=path,
             state=LogSnapshotState.READY,
