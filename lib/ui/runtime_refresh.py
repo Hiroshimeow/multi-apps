@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Callable
 
@@ -24,6 +25,7 @@ class RuntimeRefreshCoordinator(QObject):
         self.debounce_ms = max(1, int(debounce_ms))
         self.fallback_ms = max(1, int(fallback_ms))
         self.is_active = False
+        self.last_error = None
 
         self.watcher = QFileSystemWatcher(self)
         self.watcher.directoryChanged.connect(self.request_refresh)
@@ -66,5 +68,13 @@ class RuntimeRefreshCoordinator(QObject):
             self._refresh()
 
     def _refresh(self) -> None:
-        if self.is_active:
+        if not self.is_active:
+            return
+        try:
             self.refresh_callback()
+            self.last_error = None
+        except Exception as exc:
+            # An uncaught Python exception in a Qt slot can terminate the GUI.
+            # Preserve the last displayed state and retry on the next change.
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            logging.exception("Launcher status refresh failed: %s", self.last_error)

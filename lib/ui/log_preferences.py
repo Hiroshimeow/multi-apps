@@ -31,7 +31,7 @@ def _normalize_filter_expression(value) -> str:
 
 
 def _normalize_stream(value) -> str:
-    return value if value in {"stdout", "stderr"} else _DEFAULT_STREAM
+    return value if value in {"stdout", "stderr", "combined"} else _DEFAULT_STREAM
 
 
 def _normalize_preference(value) -> LogPanelPreference:

@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,7 @@ from ..config import slugify_app_id
 from ..runtime.models import RUN_STATES, RunRecord
 from ..runtime.process_client import ProcessClient
 from ..runtime.process_identity import process_matches
+from ..runtime.orphan_recovery import release_verified_orphan
 from ..runtime.registry import RuntimeRegistry
 
 ACTIVE_STATES = frozenset({"starting", "running", "stopping"})
@@ -225,6 +227,28 @@ class SubprocessSessionManager(BaseSessionManager):
             process_matches(record.root_pid, record.root_created_at),
         )
 
+    def recover_orphaned_run(self, run_id: str):
+        """Explicit, identity-verified repair for one orphaned process tree."""
+        target_id = str(run_id or "").strip()
+        record = self.registry.load(target_id)
+        if record is None:
+            return False, f"Run {target_id!r} not found"
+        if record.state != "orphaned":
+            return False, f"Run {target_id!r} is no longer Orphaned"
+        # Recheck identities immediately before acting, not just via cached UI.
+        keeper_alive, root_alive = self._record_processes_alive(record)
+        if not keeper_alive and not root_alive:
+            self.registry.update(record.run_id, state="stopped")
+            return True, "Recovered stale orphan; no managed process remains"
+        success, message = release_verified_orphan(record)
+        if success:
+            current = self.registry.load(record.run_id) or record
+            if not any(self._record_processes_alive(current)):
+                self.registry.update(record.run_id, state="stopped")
+                return True, message
+            return False, "Process identity still alive after recovery"
+        return False, message
+
     def stop_run(self, run_id: str):
         """Stop one specific run instance without affecting sibling multi_run instances."""
         target_id = str(run_id or "").strip()
@@ -405,7 +429,10 @@ class SubprocessSessionManager(BaseSessionManager):
         if not requested:
             return snapshot
 
-        self.client.reap_finished()
+        try:
+            self.client.reap_finished()
+        except Exception:
+            logging.exception("Failed to reap a keeper while refreshing statuses")
         grouped = {app_id: [] for app_id in requested}
         candidate_to_requested = {}
         for app_id in requested:
@@ -420,9 +447,22 @@ class SubprocessSessionManager(BaseSessionManager):
                 grouped[app_id].append(record)
 
         for app_id, app_records in grouped.items():
-            snapshot[app_id] = self._status_from_records(
-                self._refresh_dead_records(app_records)
-            )
+            try:
+                snapshot[app_id] = self._status_from_records(
+                    self._refresh_dead_records(app_records)
+                )
+            except Exception as exc:
+                # A faulty run must not block status updates for sibling apps.
+                run_ids = [record.run_id for record in app_records]
+                logging.exception(
+                    "Status refresh error app=%s run_ids=%s", app_id, run_ids
+                )
+                snapshot[app_id] = {
+                    "status": "ERROR",
+                    "instances": len(app_records),
+                    "runs": [],
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
         return snapshot
 
     def get_info(self, app_name):
@@ -468,7 +508,7 @@ class SubprocessSessionManager(BaseSessionManager):
             "stopping": "STOPPING",
             "orphaned": "ORPHANED",
             "stopped": "STOPPED",
-            "failed": "STOPPED",
+            "failed": "FAILED",
         }.get(state, state.upper())
 
     def _status_from_records(self, app_records):
@@ -505,7 +545,10 @@ class SubprocessSessionManager(BaseSessionManager):
 
         if app_records:
             newest = max(app_records, key=lambda item: (item.created_at, item.run_id))
-            payload = self._run_info_payload(newest, "STOPPED", 0)
+            final_status = (
+                "FAILED" if newest.state == "failed" else "STOPPED"
+            )
+            payload = self._run_info_payload(newest, final_status, 0)
             payload["runs"] = []
             return payload
         return {"status": "STOPPED", "instances": 0}

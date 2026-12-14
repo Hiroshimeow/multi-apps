@@ -112,22 +112,22 @@ class IdleLauncherArchitectureTests(unittest.TestCase):
         )
         widget.show()
         try:
-            widget.btn_ologs.hover_entered.emit()
+            widget.btn_logs.hover_entered.emit()
             log_controller.hover_enter.assert_called_once_with(
                 widget.log_target,
-                "stdout",
+                "combined",
             )
-            widget.btn_ologs.hover_left.emit()
+            widget.btn_logs.hover_left.emit()
             log_controller.hover_leave.assert_called_once_with(
                 widget.log_target,
-                "stdout",
+                "combined",
             )
 
-            QTest.mouseClick(widget.btn_ologs, Qt.MouseButton.LeftButton)
-            log_controller.open_target.assert_called_once_with(widget.log_target, "stdout")
+            QTest.mouseClick(widget.btn_logs, Qt.MouseButton.LeftButton)
+            log_controller.open_target.assert_called_once_with(widget.log_target, "combined")
             manager.view_output_log.assert_not_called()
 
-            QTest.mouseClick(widget.btn_ologs, Qt.MouseButton.RightButton)
+            QTest.mouseClick(widget.btn_logs, Qt.MouseButton.RightButton)
             manager.view_output_log.assert_called_once_with()
             self.assertEqual(log_controller.open_target.call_count, 1)
         finally:
@@ -233,7 +233,7 @@ class IdleLauncherArchitectureTests(unittest.TestCase):
                 tray.show_panel()
                 QApplication.processEvents()
                 row = tray.row_widgets[0]
-                QTest.mouseClick(row.btn_ologs, Qt.MouseButton.LeftButton)
+                QTest.mouseClick(row.btn_logs, Qt.MouseButton.LeftButton)
                 self.assertTrue(
                     wait_until(
                         lambda: tray.log_controller.reader is not None
@@ -262,7 +262,7 @@ class IdleLauncherArchitectureTests(unittest.TestCase):
                     )
                 )
 
-                self.assertTrue(tray.pinned_logs.unpin(("demo", "stdout")))
+                self.assertTrue(tray.pinned_logs.unpin(("demo", "combined")))
                 self.assertTrue(
                     wait_until(lambda: not tray.log_preference_owner.is_alive())
                 )

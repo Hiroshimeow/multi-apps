@@ -49,16 +49,23 @@ class AppContextPopup(QFrame):
         self.run_button = QPushButton("Run with terminal", self)
         self.terminal_button = QPushButton("Open terminal here", self)
         self.restart_button = QPushButton("Restart", self)
-        for button in (self.run_button, self.terminal_button, self.restart_button):
+        self.recover_button = QPushButton("Recover Orphaned", self)
+        for button in (
+            self.run_button, self.terminal_button, self.restart_button,
+            self.recover_button,
+        ):
             button.setFlat(True)
             button.setStyleSheet("text-align: left; padding: 6px 10px;")
             layout.addWidget(button)
         self._run_callback = None
         self._terminal_callback = None
         self._restart_callback = None
+        self._recover_callback = None
         self.run_button.clicked.connect(self._trigger_run)
         self.terminal_button.clicked.connect(self._trigger_terminal)
         self.restart_button.clicked.connect(self._trigger_restart)
+        self.recover_button.clicked.connect(self._trigger_recover)
+        self.recover_button.hide()
         self.hide()
 
     def show_actions(
@@ -74,11 +81,18 @@ class AppContextPopup(QFrame):
         restart_callback=None,
         restart_enabled: bool = False,
         restart_tooltip: str = "",
+        recover_callback=None,
+        recover_enabled: bool = False,
+        recover_tooltip: str = "",
         available_geometry: QRect | None = None,
     ):
         self._run_callback = run_callback if run_enabled else None
         self._terminal_callback = terminal_callback if terminal_enabled else None
         self._restart_callback = restart_callback if restart_enabled else None
+        self._recover_callback = recover_callback if recover_enabled else None
+        self.recover_button.setVisible(bool(recover_enabled))
+        self.recover_button.setEnabled(bool(recover_enabled))
+        self.recover_button.setToolTip(str(recover_tooltip or ""))
         self.run_button.setEnabled(bool(run_enabled))
         self.run_button.setToolTip(str(run_tooltip or ""))
         self.terminal_button.setEnabled(bool(terminal_enabled))
@@ -108,6 +122,9 @@ class AppContextPopup(QFrame):
     def _trigger_restart(self):
         self._trigger(self._restart_callback)
 
+    def _trigger_recover(self):
+        self._trigger(self._recover_callback)
+
     def _trigger(self, callback):
         self.hide()
         if callback is not None:
@@ -124,6 +141,7 @@ class AppContextPopup(QFrame):
         self._run_callback = None
         self._terminal_callback = None
         self._restart_callback = None
+        self._recover_callback = None
         self.hidden.emit()
         super().hideEvent(event)
 

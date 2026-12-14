@@ -191,7 +191,7 @@ class RuntimeRegistry:
                 if warn:
                     print_warning(f"Skipping invalid runtime record '{path.name}': {exc}")
                 return None
-            except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            except (ValueError, TypeError, KeyError, OverflowError, json.JSONDecodeError) as exc:
                 if warn:
                     print_warning(f"Skipping invalid runtime record '{path.name}': {exc}")
                 return None

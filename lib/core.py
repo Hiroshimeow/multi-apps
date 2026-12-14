@@ -1,4 +1,5 @@
 from .config import ConfigManager
+from .profile_store import save_launch_profile as persist_launch_profile
 from .runners.command_runner import CommandRunner
 from .session.subprocess_session import SubprocessSessionManager
 from .session.tmux_session import TmuxSessionManager
@@ -73,7 +74,7 @@ class AppController:
         runs = status.get("runs")
         if isinstance(runs, list):
             return list(runs)
-        if status.get("status", "STOPPED") != "STOPPED":
+        if status.get("status", "STOPPED") not in {"STOPPED", "FAILED"}:
             return [dict(status)]
         return []
 
@@ -88,11 +89,27 @@ class AppController:
             return prune(keep_per_app=keep_per_app, delete_logs=delete_logs)
         return 0
 
+    def save_launch_profile(self, app_name, args, auto_run, profile_id=None):
+        app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
+        if not app:
+            raise ValueError(f"App {app_name!r} not found")
+        saved, profiles = persist_launch_profile(
+            self.config_manager.config_path,
+            str(app["id"]), args=args, auto_run=auto_run, profile_id=profile_id,
+        )
+        # Keep current AppManager references up to date without touching processes.
+        app["profiles"] = profiles
+        return saved, profiles
+
     def should_auto_start(self, app_name):
         app = self.config_manager.get_app(app_name)
-        if not app or not app.get("enabled", True) or not app.get("auto_start", False):
+        if not app or not app.get("enabled", True):
             return False
-        return self.get_app_status(app_name).get("status") == "STOPPED"
+        if app.get("profiles"):
+            return any(profile.get("auto_run", False) for profile in app["profiles"])
+        if not app.get("auto_start", False):
+            return False
+        return self.get_app_status(app_name).get("status") in {"STOPPED", "FAILED"}
 
     def start_app(self, app_name, *, wait_for_ready=True, args_override=None):
         app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
@@ -119,6 +136,16 @@ class AppController:
 
         print_error(f"Failed to start '{app['name']}': {message}")
         return False
+
+    def recover_orphaned_run(self, app_name, run_id):
+        """Recover one orphan only after matching ownership and process identities."""
+        app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(app_name)
+        if not app or not isinstance(self.session_manager, SubprocessSessionManager):
+            return False, "Recovery requires a known subprocess app"
+        record = self.session_manager.registry.load(str(run_id))
+        if record is None or record.app_id != str(app["id"]):
+            return False, "Recovery target does not belong to this app"
+        return self.session_manager.recover_orphaned_run(record.run_id)
 
     def restart_run(self, app_name, run_id):
         """Restart one recorded run using its persisted command and runtime settings."""

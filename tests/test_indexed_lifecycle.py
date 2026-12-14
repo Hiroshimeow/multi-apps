@@ -387,7 +387,7 @@ class IndexedLifecycleTests(unittest.TestCase):
 
             self.assertFalse(ok)
             self.assertIn("boom", message)
-            self.assertEqual(info["status"], "STOPPED")
+            self.assertEqual(info["status"], "FAILED")
             self.assertEqual(info["state"], "failed")
 
 

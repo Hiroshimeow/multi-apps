@@ -7,6 +7,8 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
 from .log_preferences import LogPanelPreference
+from .combined_logs import read_log_source
+from .run_metadata import runtime_metadata
 from .log_reader import (
     BoundedLogReader,
     DEFAULT_MAX_BYTES,
@@ -90,8 +92,8 @@ class LatestLogReader(QObject):
             path = ""
             try:
                 path = request.source() if callable(request.source) else request.source
-                snapshot = self._reader.read(
-                    path,
+                snapshot = read_log_source(
+                    self._reader, path,
                     max_lines=request.max_lines,
                     max_bytes=request.max_bytes,
                 )
@@ -195,7 +197,7 @@ class LogHoverController(QObject):
 
     @staticmethod
     def _validate_stream(stream):
-        if stream not in {"stdout", "stderr"}:
+        if stream not in {"stdout", "stderr", "combined"}:
             raise ValueError("stream must be stdout or stderr")
 
     def _ensure_reader(self):
@@ -284,6 +286,10 @@ class LogHoverController(QObject):
             self.panel.prepare_stream(stream)
 
         self.panel.set_source_name(target.display_name)
+        try:
+            self.panel.set_runtime_metadata(runtime_metadata(target.manager))
+        except Exception:
+            self.panel.set_runtime_metadata({})
         self.panel.set_pin_state(self.is_pinned(target, stream))
         self.current_target = target
         self.current_stream = stream
@@ -299,10 +305,17 @@ class LogHoverController(QObject):
     def request_refresh(self, *, reset_bottom=False):
         if self._shutdown or self.current_target is None:
             return None
-        stream_key = "out" if self.current_stream == "stdout" else "err"
+        selected_stream = self.current_stream
+        stream_key = "out" if selected_stream == "stdout" else "err"
         manager = self.current_target.manager
+        source = (
+            lambda current=manager, selected=selected_stream: (
+                (current.get_log_path("out"), current.get_log_path("err"))
+                if selected == "combined" else current.get_log_path(stream_key)
+            )
+        )
         request_id = self._ensure_reader().request(
-            lambda current=manager, selected=stream_key: current.get_log_path(selected),
+            source,
             max_lines=self.panel.line_count.value(),
             max_bytes=DEFAULT_MAX_BYTES,
         )

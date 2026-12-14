@@ -20,6 +20,9 @@ try:
         QDialog,
         QDialogButtonBox,
         QLineEdit,
+        QComboBox,
+        QCheckBox,
+        QHBoxLayout,
         QMessageBox,
     )
     from PyQt6.QtGui import QCursor, QIcon, QGuiApplication
@@ -42,6 +45,9 @@ except ImportError:
     QDialog = object  # type: ignore[assignment,misc]
     QDialogButtonBox = object  # type: ignore[assignment,misc]
     QLineEdit = object  # type: ignore[assignment,misc]
+    QComboBox = object  # type: ignore[assignment,misc]
+    QCheckBox = object  # type: ignore[assignment,misc]
+    QHBoxLayout = object  # type: ignore[assignment,misc]
     QMessageBox = object  # type: ignore[assignment,misc]
     QCursor = object  # type: ignore[assignment,misc]
     QIcon = object  # type: ignore[assignment,misc]
@@ -145,19 +151,27 @@ class ArgsEditModel:
 
 
 class ArgsEditDialog(QDialog):
-    """Edit arguments for exactly one manual GUI run."""
+    """Edit a persisted run profile or create a new one."""
 
     def __init__(self, app_config, parent=None):
         super().__init__(parent)
         self.model = ArgsEditModel(app_config)
-        self.setWindowTitle(f"Start {app_config['name']} with arguments")
-        self.setMinimumWidth(620)
+        self._base_args = CommandRunner.args_text(app_config.get("args", []))
+        self._profiles = list(app_config.get("profiles") or [])
+        self.setWindowTitle(f"Start {app_config['name']}")
+        self.setMinimumWidth(510)
 
         layout = QVBoxLayout(self)
+        self.profile_select = QComboBox(self)
+        self.profile_select.setAccessibleName("Launch profile")
+        self.profile_select.addItem("New profile", None)
+        for profile in self._profiles:
+            self.profile_select.addItem(str(profile["id"]), str(profile["id"]))
+        layout.addWidget(self.profile_select)
         layout.addWidget(QLabel("Arguments"))
 
         self.args_input = QLineEdit(self.model.args_text)
-        self.args_input.setPlaceholderText("Arguments for this run only")
+        self.args_input.setPlaceholderText("Arguments saved with this profile")
         layout.addWidget(self.args_input)
 
         layout.addWidget(QLabel("Final command"))
@@ -169,19 +183,53 @@ class ArgsEditDialog(QDialog):
         self.command_preview.setWordWrap(True)
         layout.addWidget(self.command_preview)
 
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.auto_run_checkbox = QCheckBox("Auto run", self)
+        self.auto_run_checkbox.setToolTip(
+            "Automatically launch this profile when the launcher starts."
+        )
+        self.auto_run_checkbox.setChecked(
+            bool(app_config.get("auto_start", False)) and not self._profiles
+        )
+        actions.addWidget(self.auto_run_checkbox)
+        actions.addStretch(1)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
         )
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        actions.addWidget(self.buttons)
+        layout.addLayout(actions)
 
         self.args_input.textChanged.connect(self._update_preview)
         self.args_input.returnPressed.connect(self.accept)
+        self.profile_select.currentIndexChanged.connect(self._select_profile)
+        if self._profiles:
+            self.profile_select.setCurrentIndex(len(self._profiles))
         self._update_preview(self.args_input.text())
         self.args_input.selectAll()
         self.args_input.setFocus()
+
+    def _select_profile(self, _index):
+        profile_id = self.profile_id()
+        profile = next(
+            (item for item in self._profiles if str(item.get("id")) == profile_id),
+            None,
+        )
+        if profile is None:
+            self.args_input.setText(self._base_args)
+            self.auto_run_checkbox.setChecked(False)
+            return
+        self.args_input.setText(CommandRunner.args_text(profile.get("args") or []))
+        self.auto_run_checkbox.setChecked(bool(profile.get("auto_run", False)))
+
+    def profile_id(self):
+        return self.profile_select.currentData()
+
+    def auto_run(self):
+        return self.auto_run_checkbox.isChecked()
 
     def _update_preview(self, value):
         self.model.set_args_text(value)
@@ -268,7 +316,7 @@ class AppManager:
         if self.app_config.get("multi_run", False):
             return True
         status_info = status_info or self.get_status_info()
-        return status_info.get("status", "STOPPED") == "STOPPED"
+        return status_info.get("status", "STOPPED") in {"STOPPED", "FAILED"}
 
     def launch(self, *, manual=False, parent=None, status_info=None):
         """Start without blocking Qt; edit args only for a manual GUI request."""
@@ -289,12 +337,29 @@ class AppManager:
                 if dialog.exec() != accepted_code:
                     return False, "Cancelled"
                 args_override = dialog.args_override()
+                try:
+                    saved = self.controller.save_launch_profile(
+                        self.name,
+                        args_override,
+                        bool(dialog.auto_run()),
+                        dialog.profile_id(),
+                    )
+                    if isinstance(saved, tuple) and len(saved) == 2:
+                        self.app_config["profiles"] = list(saved[1])
+                except Exception as exc:
+                    return False, f"Could not save profile: {exc}"
 
         kwargs = {"wait_for_ready": False}
         if args_override is not None:
             kwargs["args_override"] = args_override
         success = self.controller.start_app(self.name, **kwargs)
         return success, "Started" if success else "Failed"
+
+    def recover_orphaned_run(self, run_id: str):
+        recover = getattr(self.controller, "recover_orphaned_run", None)
+        if not callable(recover):
+            return False, "Recovery is unavailable"
+        return recover(self.name, run_id)
 
     def restart_run(self, run_id: str):
         """Restart one run with its stored command, arguments and working directory."""
@@ -405,7 +470,20 @@ class AppManager:
             return {"text": text, "color": "#c58b00", "tooltip": text}
         if status == "ORPHANED":
             text = "Orphaned" if instances <= 1 else f"Orphaned ({instances} instances)"
-            return {"text": text, "color": "#b00020", "tooltip": text}
+            return {
+                "text": text, "color": "#b00020",
+                "tooltip": "Run identity is uncertain. Right-click and use Recover Orphaned.",
+            }
+        if status == "FAILED":
+            code = status_info.get("exit_code")
+            text = "Crashed" if code is None else f"Crashed ({code})"
+            return {"text": text, "color": "#c62828", "tooltip": text}
+        if status == "ERROR":
+            text = "Status error"
+            return {
+                "text": text, "color": "#c62828",
+                "tooltip": str(status_info.get("error") or "Runtime status refresh failed"),
+            }
 
         last_used_time = status_info.get("last_used_time")
         text = last_used_time or "—"
@@ -426,7 +504,7 @@ class AppManager:
         status = status_info.get("status", "STOPPED")
         pid = int(status_info.get("pid") or 0)
         text = f"PID: {pid}" if pid > 0 else "PID: -"
-        if status == "STOPPED":
+        if status in {"STOPPED", "FAILED"}:
             tooltip = f"Last run PID: {pid}" if pid > 0 else "Last run PID unavailable"
         else:
             tooltip = (
@@ -622,6 +700,31 @@ class SystemTrayApp(QSystemTrayIcon):
             for mgr in self.managers:
                 if getattr(mgr, "startup_auto_start_suppressed", False):
                     continue
+                app_config = getattr(mgr, "app_config", None) or {}
+                profiles = list(app_config.get("profiles") or [])
+                if profiles:
+                    running = self.controller.get_app_runs(mgr.name)
+                    if any(
+                        item.get("status") == "ORPHANED" for item in running
+                    ):
+                        print(f"  -> Skipping {mgr.name}: orphaned run must be recovered first")
+                        continue
+                    for profile in profiles:
+                        if not profile.get("auto_run", False):
+                            continue
+                        args = list(profile.get("args") or [])
+                        if any(
+                            item.get("status") in {"STARTING", "RUNNING", "STOPPING", "ORPHANED"}
+                            and list(item.get("args") or []) == args
+                            for item in running
+                        ):
+                            continue
+                        if not mgr.app_config.get("multi_run", False) and running:
+                            break
+                        if self.lifecycle_controller.request_start_profile(mgr, profile):
+                            print(f"  -> Starting: {mgr.name} [{profile['id']}]")
+                            running.append({"status": "STARTING", "args": args})
+                    continue
                 if self.controller.should_auto_start(mgr.name):
                     print(f"  -> Starting: {mgr.name}")
                     mgr.launch()
@@ -718,36 +821,54 @@ class SystemTrayApp(QSystemTrayIcon):
             for mgr, _status in row_specs
         )
 
-    def _mount_row_specs(self, row_specs):
-        for row in tuple(self.row_widgets):
-            row.shutdown()
-            row.deleteLater()
-        self.row_widgets = []
+    def _mount_row_specs(self, row_specs, *, force=False):
+        """Keyed reconciliation: never rebuild all rows for one child's exit."""
+        if force:
+            for prior in self.row_widgets:
+                prior.shutdown()
+                prior.hide()
+                prior.deleteLater()
+        reusable = {} if force else {
+            (str(row.manager.app_id), getattr(row, "run_id", None)): row
+            for row in self.row_widgets
+        }
+        ordered = []
         for manager, status_info in row_specs:
-            row = AppControlWidget(
-                manager,
-                parent=self.tray_panel.rows_container,
-                result_notifier=self.notify_app_tool_failure,
-                log_controller=self.log_controller,
-                lifecycle_controller=self.lifecycle_controller,
-            )
-            row.apply_status(status_info)
-            row.context_requested.connect(self.show_app_context)
-            row.refresh_requested.connect(self._row_refresh_requested)
-            self.row_widgets.append(row)
+            key = (str(manager.app_id), getattr(manager, "run_id", None))
+            row = reusable.pop(key, None)
+            if row is None:
+                row = AppControlWidget(
+                    manager,
+                    parent=self.tray_panel.rows_container,
+                    result_notifier=self.notify_app_tool_failure,
+                    log_controller=self.log_controller,
+                    lifecycle_controller=self.lifecycle_controller,
+                )
+                row.apply_status(status_info)
+                row.context_requested.connect(self.show_app_context)
+                row.refresh_requested.connect(self._row_refresh_requested)
+                row.start_failed.connect(self._start_failed)
+            else:
+                row.rebind(manager, status_info)
+            ordered.append(row)
+        for old_row in reusable.values():
+            old_row.shutdown()
+            old_row.hide()
+            old_row.deleteLater()
+        self.row_widgets = ordered
         self._row_signature = self._signature_for_specs(row_specs)
-        if self.row_widgets:
-            rows = self.row_widgets
+        if ordered:
+            rows = ordered
         else:
             empty = QLabel("No apps configured", self.tray_panel.rows_container)
             empty.setContentsMargins(10, 8, 10, 8)
             rows = [empty]
-        self.tray_panel.set_rows(rows)
+        self.tray_panel.reconcile_rows(rows)
 
     def rebuild_panel(self):
         self.log_controller.hide_popup()
         row_specs = self._build_row_managers()
-        self._mount_row_specs(row_specs)
+        self._mount_row_specs(row_specs, force=True)
 
         self.tray_panel.clear_actions()
         config_status = self.tool_service.file_status(self.config_path)
@@ -851,6 +972,16 @@ class SystemTrayApp(QSystemTrayIcon):
                 if context_run_id
                 else "No active run to restart"
             ),
+            recover_callback=lambda current=manager: self._recover_orphaned(current),
+            recover_enabled=(
+                bool(context_run_id)
+                and context_run_status.get("status") == "ORPHANED"
+                and self.lifecycle_controller is not None
+                and not self.lifecycle_controller.is_pending(
+                    f"{manager.app_id}:{context_run_id}", app_id=manager.app_id
+                )
+            ),
+            recover_tooltip="Verify and recover this exact orphaned process tree",
         )
         self._sync_transient_activity()
 
@@ -874,6 +1005,32 @@ class SystemTrayApp(QSystemTrayIcon):
                 f"{manager.name}: another lifecycle action is pending or this run cannot be restarted.",
                 QSystemTrayIcon.MessageIcon.Warning,
                 4000,
+            )
+
+    def _recover_orphaned(self, manager):
+        run_id = manager.context_run_id()
+        status = manager.context_run_status()
+        if (
+            not run_id or status.get("status") != "ORPHANED"
+            or self.lifecycle_controller is None
+        ):
+            return
+        answer = QMessageBox.question(
+            None,
+            "Recover Orphaned run",
+            f"Recover {manager.name} ({run_id[:12]})?\n\n"
+            "This will verify process identities and may force-stop only "
+            "this run's keeper and managed process tree. Other runs are not targeted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if not self.lifecycle_controller.request_recover(manager, run_id):
+            self.showMessage(
+                "Recovery unavailable",
+                f"{manager.name}: a lifecycle operation is pending.",
+                QSystemTrayIcon.MessageIcon.Warning, 4000,
             )
 
     def _open_terminal(self, manager):
@@ -922,11 +1079,17 @@ class SystemTrayApp(QSystemTrayIcon):
         if not ok:
             message = str(result)
             self.showMessage(
-                "Stop failed",
+                "Lifecycle action failed",
                 f"{target_key}: {message}",
                 QSystemTrayIcon.MessageIcon.Warning,
                 5000,
             )
+
+    def _start_failed(self, app_name, message):
+        self.showMessage(
+            "Start failed", f"{app_name}: {message}",
+            QSystemTrayIcon.MessageIcon.Warning, 5000,
+        )
 
     def _row_refresh_requested(self, app_id):
         self._refresh_visible((str(app_id),))

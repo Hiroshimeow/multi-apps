@@ -12,6 +12,8 @@ from .inline_log_panel import PANEL_EMERGENCY_MIN_HEIGHT, PANEL_PREFERRED_HEIGHT
 from .log_hover import LogTarget
 from .log_popup import PinnedLogWindow
 from .log_preferences import LogPanelPreference
+from .combined_logs import read_log_source
+from .run_metadata import runtime_metadata
 from .log_reader import BoundedLogReader, DEFAULT_MAX_BYTES, LogSnapshot, LogSnapshotState
 
 PINNED_GAP = 8
@@ -96,8 +98,8 @@ class MultiLogReader(QObject):
             path = ""
             try:
                 path = request.source() if callable(request.source) else request.source
-                snapshot = self._reader_for(request.key).read(
-                    path,
+                snapshot = read_log_source(
+                    self._reader_for(request.key), path,
                     max_lines=request.max_lines,
                     max_bytes=request.max_bytes,
                 )
@@ -429,6 +431,10 @@ class PinnedLogManager(QObject):
             target.manager, "name", target.app_id
         )
         window.panel.set_source_name(source_name)
+        try:
+            window.panel.set_runtime_metadata(runtime_metadata(target.manager))
+        except Exception:
+            window.panel.set_runtime_metadata({})
         window.set_source_title(source_name, stream)
         window.panel.configure_controls(
             line_count=line_count,
@@ -499,9 +505,16 @@ class PinnedLogManager(QObject):
     def _request(self, session, *, reset_bottom=False):
         stream_key = "out" if session.stream == "stdout" else "err"
         manager = session.target.manager
+        source = (
+            lambda current=manager: (
+                current.get_log_path("out"), current.get_log_path("err")
+            )
+            if session.stream == "combined"
+            else current.get_log_path(stream_key)
+        )
         request_id = self._ensure_reader().request(
             session.key,
-            lambda current=manager, selected=stream_key: current.get_log_path(selected),
+            source,
             max_lines=session.window.panel.line_count.value(),
             max_bytes=DEFAULT_MAX_BYTES,
         )

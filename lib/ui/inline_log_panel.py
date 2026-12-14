@@ -208,6 +208,25 @@ class InlineLogPanel(QFrame):
         )
         panel_layout.setSpacing(PANEL_SPACING)
 
+        # Single compact horizontal run summary, shown only while a log is open.
+        self.meta_row = QWidget(self)
+        meta_layout = QHBoxLayout(self.meta_row)
+        meta_layout.setContentsMargins(0, 0, 0, 0)
+        meta_layout.setSpacing(9)
+        self.meta_port = QLabel("Port: -", self.meta_row)
+        self.meta_args = QLabel("Args: -", self.meta_row)
+        self.meta_pid = QLabel("PID: -", self.meta_row)
+        self.meta_args.setMinimumWidth(70)
+        self.meta_args.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        for element in (self.meta_port, self.meta_args, self.meta_pid):
+            element.setStyleSheet("color: #a0a0a0; font-size: 11px;")
+            element.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            meta_layout.addWidget(element)
+        meta_layout.setStretch(1, 1)
+        self.meta_row.hide()
+
         control_row = QWidget(self)
         self.control_row = control_row
         control_layout = QHBoxLayout(control_row)
@@ -267,6 +286,7 @@ class InlineLogPanel(QFrame):
         )
         self.highlighter = LogRangeHighlighter(self.log_view.document())
 
+        panel_layout.addWidget(self.meta_row)
         panel_layout.addWidget(control_row)
         panel_layout.addWidget(self.log_view, 1)
 
@@ -290,13 +310,32 @@ class InlineLogPanel(QFrame):
 
     @staticmethod
     def _validate_stream(stream):
-        if stream not in {"stdout", "stderr"}:
+        if stream not in {"stdout", "stderr", "combined"}:
             raise ValueError("stream must be stdout or stderr")
 
     def set_source_name(self, name):
         value = str(name or "").strip()
         self.source_label.setText(value)
         self.source_label.setVisible(bool(value))
+
+    def set_runtime_metadata(self, data):
+        if not data:
+            self.meta_row.hide()
+            return
+        port = str(data.get("port") or "-")
+        args = str(data.get("args") or "-")
+        pid = str(data.get("pid") or "-")
+        self.meta_port.setText(f"Port: {port}")
+        self.meta_port.setToolTip("Configured --port flag; not a verified listening socket.")
+        self.meta_pid.setText(f"PID: {pid}")
+        self.meta_pid.setToolTip(f"Run: {data.get('run_id') or '-'}")
+        self.meta_args.setText(
+            "Args: " + self.meta_args.fontMetrics().elidedText(
+                args, Qt.TextElideMode.ElideMiddle, 245
+            )
+        )
+        self.meta_args.setToolTip(str(data.get("command") or args))
+        self.meta_row.show()
 
     def set_pin_state(self, pinned):
         self._suppress_pin_signal = True
@@ -345,6 +384,7 @@ class InlineLogPanel(QFrame):
         self.prepare_stream(stream)
 
     def reset(self):
+        self.meta_row.hide()
         self._pending_render = None
         self._snapshot = None
         self._display_signature = None

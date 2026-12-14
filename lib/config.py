@@ -135,7 +135,7 @@ class ConfigManager:
             )
             environment = fallback
 
-        return {
+        app = {
             "id": app_id,
             "name": safe_name,
             "path": path,
@@ -149,6 +149,28 @@ class ConfigManager:
             "close_timeout": close_timeout,
             "os": raw_app.get("os"),
         }
+        if "profiles" in raw_app:
+            profiles = []
+            seen_profiles = set()
+            for item in raw_app.get("profiles") or []:
+                if not isinstance(item, dict):
+                    continue
+                profile_id = str(item.get("id") or "").strip()
+                if not profile_id or profile_id in seen_profiles:
+                    continue
+                profile_args = item.get("args") or []
+                if isinstance(profile_args, str):
+                    profile_args = [profile_args]
+                if not isinstance(profile_args, list):
+                    continue
+                profiles.append({
+                    "id": profile_id,
+                    "args": [str(part) for part in profile_args if str(part).strip()],
+                    "auto_run": bool(item.get("auto_run", False)),
+                })
+                seen_profiles.add(profile_id)
+            app["profiles"] = profiles
+        return app
 
     def get_global(self, key, default=None):
         return self.config.get("global", {}).get(key, default)

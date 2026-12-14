@@ -64,7 +64,10 @@ class PublicDocumentationContractTests(unittest.TestCase):
             "close_timeout",
             "os",
         }
-        self.assertEqual(len(apps), 10)
+        # The public sample intentionally grows as supported use cases expand.
+        # Validate schema/unique IDs, not an obsolete fixed example count.
+        self.assertGreaterEqual(len(apps), 10)
+        self.assertEqual(len({app["id"] for app in apps}), len(apps))
         for app in apps:
             with self.subTest(app=app["id"]):
                 self.assertEqual(required_fields - set(app), set())

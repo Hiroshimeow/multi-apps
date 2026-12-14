@@ -144,6 +144,25 @@ class TrayPanelWindow(QFrame):
         self.rows_container.adjustSize()
         self.updateGeometry()
 
+    def reconcile_rows(self, rows):
+        """Reorder existing row widgets without deleting unaffected instances."""
+        selected = {id(row) for row in rows}
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None and id(widget) not in selected:
+                widget.hide()
+                widget.deleteLater()
+        width = 520
+        for row in rows:
+            self.rows_layout.addWidget(row)
+            width = max(width, row.minimumWidth(), row.sizeHint().width())
+            row.show()
+        self.rows_layout.addStretch(1)
+        self.setMinimumWidth(width + 12)
+        self.rows_container.adjustSize()
+        self.updateGeometry()
+
     def clear_actions(self):
         self._clear_layout(self.actions_layout, delete_widgets=True)
 

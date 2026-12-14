@@ -373,10 +373,15 @@ class ProcessKeeper:
                 self._write_marker(
                     f"RUN STOP natural exit={exit_code} {self._timestamp()}"
                 )
-                self._update_record(state="stopped", exit_code=exit_code)
+                self._update_record(
+                    state="failed" if exit_code not in (None, 0) else "stopped",
+                    exit_code=exit_code,
+                )
                 return 0
 
-            self.stop_requested.wait(timeout=0.1)
+            # Stop IPC wakes the event immediately; a 500ms idle monitor
+            # interval keeps 100 independent keepers lightweight.
+            self.stop_requested.wait(timeout=0.5)
 
     def _stop_managed_process(self, reason: str) -> int:
         assert self.process is not None

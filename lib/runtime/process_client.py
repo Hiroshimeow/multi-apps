@@ -150,7 +150,14 @@ class ProcessClient:
         selected = [run_id] if run_id is not None else list(self._keepers)
         for selected_run_id in selected:
             process = self._keepers.get(selected_run_id)
-            if process is not None and process.poll() is not None:
+            if process is None:
+                continue
+            try:
+                finished = process.poll() is not None
+            except (OSError, ValueError):
+                # A broken keeper handle must not abort reaping other runs.
+                continue
+            if finished:
                 self._keepers.pop(selected_run_id, None)
 
     def wait_for_reap(self, run_id: str, timeout: float = 2.0) -> bool:

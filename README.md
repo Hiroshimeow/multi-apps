@@ -30,7 +30,7 @@ Tray hiển thị trạng thái đã khôi phục ngay khi khởi động, khôn
 ### Stop, Stop từng instance (`multi_run: true`) và Stop All Apps
 
 - **Stop** là thao tác chủ động cho một app hoặc một instance đang chạy. Lệnh stop chạy trong background command worker nên Qt UI vẫn phản hồi.
-- Khi một app có `multi_run: true` và đang chạy nhiều instance cùng lúc, **dashboard tự động tách mỗi instance đang chạy thành một dòng riêng biệt** (`<Tên app> #1`, `<Tên app> #2`, ...) với `PID`, `uptime`, `O.Logs`, `E.Logs` và nút **Stop** độc lập. Nhấn **Stop** trên dòng nào sẽ chỉ tắt đúng `run_id` của dòng đó mà không ảnh hưởng tới các instance khác đang chạy của cùng ứng dụng.
+- Khi một app có `multi_run: true` và đang chạy nhiều instance cùng lúc, **dashboard tự động tách mỗi instance đang chạy thành một dòng riêng biệt** (`<Tên app> #1`, `<Tên app> #2`, ...) với `PID`, `uptime`, một nút **Logs** hợp nhất stdout/stderr và nút **Stop** độc lập. Nhấn **Stop** trên dòng nào sẽ chỉ tắt đúng `run_id` của dòng đó mà không ảnh hưởng tới các instance khác đang chạy của cùng ứng dụng.
 - **Stop All Apps** gửi từng app vào cùng worker, loại bỏ request trùng theo app ID và không block GUI thread.
 - Stop thử graceful shutdown trước, chờ tối đa `close_timeout`, sau đó force-close complete process tree nếu cần.
 - Supervisor xác minh PID cùng process creation time; không kill process chỉ dựa trên PID.
@@ -45,7 +45,7 @@ Một run có thể được đánh dấu **Orphaned** khi launcher không xác 
 - không tự kill process không được xác minh;
 - không tự tạo một run `auto_start` trùng;
 - không cho non-`multi_run` mở thêm run;
-- hiển thị rõ trạng thái để người dùng kiểm tra thủ công.
+- hiển thị rõ trạng thái. Menu chuột phải có **Recover Orphaned** chỉ khi trạng thái này xuất hiện; người dùng phải xác nhận, sau đó launcher đối chiếu PID, creation-time và command line trước khi đóng chính xác process tree của phiên đó. Nếu không xác minh được, Recovery sẽ từ chối mà không kill theo tên `python.exe`.
 
 ## Thứ tự startup và auto-start
 
@@ -62,7 +62,7 @@ acquire single-instance lock
 
 `auto_start: true` chỉ tạo run khi app đang thực sự `Stopped` sau reconciliation. Một run đã khôi phục ở `Starting`, `Running`, `Stopping` hoặc `Orphaned` sẽ chặn duplicate auto-start, kể cả khi `multi_run: true`.
 
-`multi_run` chỉ cho phép người dùng tạo thêm run bằng thao tác Start chủ động; nó không cho phép launcher tạo duplicate trong startup pass.
+`multi_run` cho phép tạo thêm run thủ công. Với `profiles` đã lưu, launcher chỉ tự Start các profile có `auto_run: true` và chưa có run tương ứng theo args; mỗi profile có thể cấu hình cổng riêng. Khi có profile, cờ `auto_start` cấp app cũ không tạo thêm run khác. Để tránh tranh chấp, một app `multi_run: false` chỉ cho phép một profile Auto run.
 
 Các nguồn Start từ tray, auto-start, CLI và TUI đi qua cùng một reservation path. Với non-`multi_run`, launcher giữ app lock ngắn chỉ đến khi run `Starting` đã được ghi bền vững, nên hai request đồng thời hội tụ thành đúng một run. `multi_run: true` vẫn cho phép nhiều Start chủ động có chủ đích.
 
@@ -117,7 +117,8 @@ uv run main.py --repo E:/python_project --port 8000
 | `auto_start` | `false` | Tự Start một lần sau reconciliation nếu không có run active/orphaned. |
 | `multi_run` | giá trị global | Cho phép các thao tác Start chủ động tạo nhiều run và tách dòng riêng trên dashboard khi có nhiều instance đang chạy. |
 | `environment` | giá trị global | `app`: environment sạch theo repo/working directory; `launcher`: kế thừa environment của multi-run-apps. |
-| `args_edit` | `false` | Mở argument editor chỉ khi Start thủ công từ tray GUI. |
+| `args_edit` | `false` | Start thủ công mở popup có chọn profile, sửa args và checkbox Auto run cạnh OK/Cancel. Khi `false`, Start trực tiếp không popup. |
+| `profiles` | không khai báo | Danh sách profile `{id, args, auto_run}` cho mỗi biến thể Start. Được lưu nguyên tử trong YAML, có backup trong `.runtime/config-backups/`. |
 | `close_timeout` | `5.0` giây | Thời gian graceful Stop trước khi force-close complete tree. Phải lớn hơn 0. |
 | `os` | mọi OS hỗ trợ | Lọc theo `win`, `windows`, `win10`, `win11`, `linux`, `ubuntu` hoặc `debian`. |
 
@@ -147,7 +148,7 @@ Windows Task Manager không cho một launcher generic đổi image name của i
 Chuột phải icon tray mở `TrayPanelWindow`, một cửa sổ Qt độc lập thay vì nhét widget tương tác vào `QMenu`. Tray panel được đặt sát mép phải của usable screen đang chứa tray icon, với các nút trên từng dòng và thanh tác vụ dưới cùng được bố trí gọn gàng trên một hàng ngang.
 
 - nhấp trái tên app để mở working directory của app;
-- nhấp phải tên app, phím Menu hoặc `Shift+F10` mở popup riêng có **Run with terminal** và **Open terminal here**;
+- nhấp phải tên app, phím Menu hoặc `Shift+F10` mở popup riêng có **Run with terminal**, **Open terminal here** và **Restart** cho đúng phiên; khi gặp Orphaned mới xuất hiện **Recover Orphaned**;
 - **Run with terminal** chạy `command + args` trong YAML bằng terminal độc lập, không tạo run ID và không thuộc quản lý Start/Stop/log của launcher;
 - terminal được khởi chạy với `cwd` đúng working directory của app, không thay đổi working directory toàn cục của launcher;
 - **Open Config** mở đúng file YAML mà launcher hiện tại đang dùng;
@@ -196,14 +197,35 @@ Cùng cơ chế này dùng được cho CLI bất kỳ, không cần adapter ri�
 
 Khi `args_edit: true`, nút **Start** trong tray GUI mở argument editor:
 
-- editor được prefill từ YAML `args`;
-- preview hiển thị final command dùng cùng formatter với runtime;
-- dấu quote, pipe và shell operator được giữ nguyên, không bị parse lại;
-- Enter chấp nhận; Cancel không tạo run record;
-- args đã sửa chỉ áp dụng cho run mới đó;
-- file YAML và config đã normalize không bị sửa.
+- Có danh sách profile đã lưu và lựa chọn New profile. Args của profile được chọn được nạp lại, không cần nhập đi nhập lại;
+- Checkbox **Auto run** nằm cùng hàng với **OK / Cancel**. Chỉ nhấn OK mới ghi profile `{id,args,auto_run}` vào `setting.yaml`, lưu bản sao ở `.runtime/config-backups/` và khởi chạy;
+- Preview dùng cùng formatter với runtime, giữ nguyên quote, pipe và shell operator;
+- Cancel không ghi YAML, không tạo run. Nếu lưu lỗi thì không Start;
+- CLI/TUI vẫn dùng `args` cấp app. Auto-start của GUI có thể khởi chạy nhiều profile có `auto_run: true`.
 
-`args_edit` không xuất hiện trong auto-start, CLI hoặc TUI. Các đường chạy đó dùng trực tiếp YAML `args`.
+`args_edit: false` bỏ qua popup và vẫn Start trực tiếp. Tính năng tự lưu profile chỉ bật khi có dialog. Cấu hình cũ không có `profiles` tiếp tục hoạt động như trước.
+
+Ví dụ hai cổng riêng trong một app:
+
+```yaml
+- id: lantern
+  name: Lantern
+  path: "C:/Users/DuongNH66/Desktop/git/lantern"
+  command: "uv run python lan_drive.py"
+  args: []
+  enabled: true
+  multi_run: true
+  args_edit: true
+  profiles:
+    - id: port-8001
+      args: ["--port 8001 --config lan_drive_config.local.yaml"]
+      auto_run: true
+    - id: port-8002
+      args: ["--port 8002 --config lan_drive_config.local.yaml"]
+      auto_run: true
+```
+
+Đừng lặp cùng một tham số trong cả `command` và `args` vì launcher ghép chúng nguyên văn.
 
 Với `multi_run: false`, launcher kiểm tra trạng thái trước khi mở editor. App đang `Starting`, `Running`, `Stopping` hoặc `Orphaned` sẽ không mở dialog. Với `multi_run: true`, mỗi Start thủ công có thể tạo run riêng với args, dòng hiển thị trên dashboard và log riêng.
 
@@ -239,7 +261,7 @@ Runtime records nằm trong `.runtime/` và được ghi atomic. Chúng lưu `ru
 
 `.runtime/hot-index-v1.json` là index dẫn xuất nhỏ chỉ chứa run active và run mới nhất theo app. Status, duplicate check, auto-start, Stop, reconnect và reconciliation đọc index rồi mở đúng run record cần thiết, không quét toàn bộ lịch sử ở hot path. Nếu index thiếu, hỏng, có dirty marker hoặc cũ hơn runtime records, launcher tự rebuild một lần từ các full record. Full run record và process identity đã xác minh vẫn là nguồn sự thật cho Stop và recovery; xóa index không làm mất lịch sử.
 
-Tray chỉ theo dõi runtime khi panel đang hiện: một directory watcher, debounce 100 ms và fallback 3 giây. Khi panel ẩn, watcher không giữ path, các timer status dừng và không có status polling. Pinned log vẫn chỉ chạy reader riêng của chính cửa sổ pin, không kích hoạt global runtime refresh.
+Tray chỉ theo dõi runtime khi panel đang hiện: một directory watcher, debounce 100 ms và fallback 1 giây. Khi panel ẩn, watcher không giữ path, các timer status dừng và không có status polling. Pinned log vẫn chỉ chạy reader riêng của chính cửa sổ pin, không kích hoạt global runtime refresh.
 
 Mỗi run có hai file log riêng:
 
@@ -252,7 +274,7 @@ Supervisor giữ log handles, vì vậy log tiếp tục được ghi khi launch
 
 ## Inline live logs
 
-Hover trên **O.Logs** hoặc **E.Logs** mở một popup độc lập tại vị trí cố định ngay phía trên tray panel. Tray panel và transient log popup đều nằm sát mép phải của usable screen. `LogPopupWindow` là top-level window riêng và chỉ sở hữu một `InlineLogPanel`, bất kể config có bao nhiêu app. Việc mở, chuyển stream hoặc ẩn popup không thay đổi geometry của tray panel và không rebuild app rows. Nhấp nút vẫn mở file log bằng ứng dụng mặc định.
+Hover trên nút **Logs** (gộp stdout và stderr) mở một popup độc lập tại vị trí cố định ngay phía trên tray panel. Tray panel và transient log popup đều nằm sát mép phải của usable screen. `LogPopupWindow` là top-level window riêng và chỉ sở hữu một `InlineLogPanel`, bất kể config có bao nhiêu app. Việc mở, chuyển stream hoặc ẩn popup không thay đổi geometry của tray panel và không rebuild app rows. Click nút mở ngay cửa sổ Logs; chuột phải mở file output vật lý. Để xem lỗi và output cùng lúc chỉ cần một cửa sổ.
 
 Flow hiển thị được tách thành các block:
 
@@ -268,7 +290,7 @@ Mọi thao tác path và file I/O chạy trong worker. Khi rê nhanh qua nhiều
 
 Popup có các điều khiển:
 
-- stream `stdout` hoặc `stderr` theo nút đang hover;
+- Mặc định hiển thị cả hai luồng trong một cửa sổ, từng dòng có nhãn `[OUT]` hoặc `[ERR]`. Đây là hai file tách biệt nên **không khẳng định thứ tự thời gian tuyệt đối giữa hai luồng**. Trên popup có thanh ngang nhỏ `Port | Args | PID`; Port lấy từ tham số `--port` nếu có, **không phải kiểm chứng cổng đang lắng nghe**;
 - **Lines** mặc định **100 dòng**, cho phép **10–5000**;
 - **Filter** dùng các term literal, không phải regex và không render HTML;
 - **PIN** tạo một native live-log tool window độc lập. Nhấn **UNPIN** hoặc nút Close native trên chính window đó để bỏ ghim đúng app/stream.

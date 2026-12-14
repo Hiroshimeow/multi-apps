@@ -88,6 +88,7 @@ class AppControlWidget(QWidget):
 
     context_requested = pyqtSignal(object, object)
     refresh_requested = pyqtSignal(str)
+    start_failed = pyqtSignal(str, str)
 
     def __init__(
         self,
@@ -209,54 +210,33 @@ class AppControlWidget(QWidget):
         self.btn_stop.setStyleSheet(_STOP_BTN_STYLE)
         self.btn_stop.clicked.connect(self.on_stop)
 
-        self.btn_ologs = HoverLogButton("O.Logs")
-        self.btn_ologs.setToolTip(
-            "Click to view output log; right-click to open the physical file"
+        self.btn_logs = HoverLogButton("Logs")
+        self.btn_logs.setToolTip(
+            "View stdout and stderr together. Right-click to open the output file."
         )
-        self.btn_ologs.setStyleSheet(_LOG_BTN_STYLE)
+        self.btn_logs.setStyleSheet(_LOG_BTN_STYLE)
         if self.log_controller is not None:
-            self.btn_ologs.clicked.connect(
-                lambda: self.log_controller.open_target(self.log_target, "stdout")
+            self.btn_logs.clicked.connect(
+                lambda: self.log_controller.open_target(self.log_target, "combined")
             )
         else:
-            self.btn_ologs.clicked.connect(self.manager.view_output_log)
-        self.btn_ologs.secondary_clicked.connect(self.manager.view_output_log)
+            self.btn_logs.clicked.connect(self.manager.view_output_log)
+        self.btn_logs.secondary_clicked.connect(self.manager.view_output_log)
 
-        self.btn_elogs = HoverLogButton("E.Logs")
-        self.btn_elogs.setToolTip(
-            "Click to view error log; right-click to open the physical file"
-        )
-        self.btn_elogs.setStyleSheet(_LOG_BTN_STYLE)
-        if self.log_controller is not None:
-            self.btn_elogs.clicked.connect(
-                lambda: self.log_controller.open_target(self.log_target, "stderr")
-            )
-        else:
-            self.btn_elogs.clicked.connect(self.manager.view_error_log)
-        self.btn_elogs.secondary_clicked.connect(self.manager.view_error_log)
-
-        for button in (
-            self.btn_start,
-            self.btn_stop,
-            self.btn_ologs,
-            self.btn_elogs,
-        ):
+        for button in (self.btn_start, self.btn_stop, self.btn_logs):
             self._fit_button_to_caption(button)
 
         layout.addWidget(self.name_container)
         layout.addWidget(self.lbl_status)
         layout.addWidget(self.btn_start)
         layout.addWidget(self.btn_stop)
-        layout.addWidget(self.btn_ologs)
-        layout.addWidget(self.btn_elogs)
+        layout.addWidget(self.btn_logs)
         layout.setStretch(0, 1)
         root_layout.addWidget(self.top_row)
 
         if self.log_controller is not None:
-            self.btn_ologs.hover_entered.connect(self._stdout_entered)
-            self.btn_ologs.hover_left.connect(self._stdout_left)
-            self.btn_elogs.hover_entered.connect(self._stderr_entered)
-            self.btn_elogs.hover_left.connect(self._stderr_left)
+            self.btn_logs.hover_entered.connect(self._logs_entered)
+            self.btn_logs.hover_left.connect(self._logs_left)
         if self.lifecycle_controller is not None:
             self.lifecycle_controller.pending_changed.connect(self._pending_changed)
 
@@ -265,17 +245,11 @@ class AppControlWidget(QWidget):
 
         self.apply_status(self._status_info)
 
-    def _stdout_entered(self):
-        self.log_controller.hover_enter(self.log_target, "stdout")
+    def _logs_entered(self):
+        self.log_controller.hover_enter(self.log_target, "combined")
 
-    def _stdout_left(self):
-        self.log_controller.hover_leave(self.log_target, "stdout")
-
-    def _stderr_entered(self):
-        self.log_controller.hover_enter(self.log_target, "stderr")
-
-    def _stderr_left(self):
-        self.log_controller.hover_leave(self.log_target, "stderr")
+    def _logs_left(self):
+        self.log_controller.hover_leave(self.log_target, "combined")
 
     def _context_requested(self, global_pos):
         self.context_requested.emit(self.manager, global_pos)
@@ -300,10 +274,8 @@ class AppControlWidget(QWidget):
             pass
         if self.log_controller is not None:
             for signal, callback in (
-                (self.btn_ologs.hover_entered, self._stdout_entered),
-                (self.btn_ologs.hover_left, self._stdout_left),
-                (self.btn_elogs.hover_entered, self._stderr_entered),
-                (self.btn_elogs.hover_left, self._stderr_left),
+                (self.btn_logs.hover_entered, self._logs_entered),
+                (self.btn_logs.hover_left, self._logs_left),
             ):
                 try:
                     signal.disconnect(callback)
@@ -321,6 +293,22 @@ class AppControlWidget(QWidget):
         button.setFixedHeight(max(24, min(26, button.sizeHint().height())))
         text_width = button.fontMetrics().horizontalAdvance(button.text()) + 24
         button.setMinimumWidth(max(button.sizeHint().width(), text_width))
+
+    def rebind(self, manager, status_info):
+        """Keep the Qt widget when a child row's index or state changes."""
+        self.manager = manager
+        self.run_id = getattr(manager, "run_id", None)
+        self.instance_index = getattr(manager, "instance_index", None)
+        self.target_id = (
+            f"{manager.app_id}:{self.run_id}" if self.run_id else str(manager.app_id)
+        )
+        self.log_target = LogTarget(self.target_id, manager)
+        self.lbl_name.setText(getattr(manager, "display_name", manager.name))
+        self.lbl_name.setToolTip(
+            f"{manager.name} | run {self.run_id or '-'}\n"
+            "Click name to open directory; right-click for app actions."
+        )
+        self.apply_status(status_info)
 
     def apply_status(self, status_info):
         self._status_info = dict(status_info or {"status": "STOPPED", "instances": 0})
@@ -371,14 +359,21 @@ class AppControlWidget(QWidget):
             self.lbl_status.setToolTip("Lifecycle action is running in the background")
         controllable = status in {"STARTING", "RUNNING", "STOPPING"}
         self.btn_stop.setEnabled(controllable and not pending)
-        self.btn_start.setEnabled((status == "STOPPED" or multi_run) and not pending)
+        self.btn_start.setEnabled(
+            (
+                status in {"STOPPED", "FAILED"}
+                or (multi_run and status in {"STARTING", "RUNNING"})
+            ) and not pending
+        )
 
     def on_start(self):
-        self.manager.launch(
+        success, message = self.manager.launch(
             manual=True,
             parent=self,
             status_info=self._status_info,
         )
+        if not success and message != "Cancelled":
+            self.start_failed.emit(str(self.manager.name), str(message))
         self.refresh_requested.emit(str(self.manager.app_id))
 
     def on_stop(self):

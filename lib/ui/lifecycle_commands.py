@@ -18,7 +18,7 @@ class BackgroundCommandExecutor(QObject):
 
     finished = pyqtSignal(object, bool, object)
 
-    def __init__(self, *, max_pending=64, parent=None):
+    def __init__(self, *, max_pending=256, parent=None):
         super().__init__(parent)
         self.max_pending = max(1, int(max_pending))
         self._condition = threading.Condition()
@@ -54,7 +54,11 @@ class BackgroundCommandExecutor(QObject):
                 command = self._queue.popleft()
             try:
                 result = command.callback()
-                ok = result is not False
+                ok = (
+                    bool(result[0])
+                    if isinstance(result, tuple) and result and type(result[0]) is bool
+                    else result is not False
+                )
             except Exception as exc:
                 result = exc
                 ok = False
@@ -143,6 +147,56 @@ class LifecycleCommandController(QObject):
 
         self._pending.add(key)
         accepted = self._ensure_executor().submit(key, callback)
+        if not accepted:
+            self._pending.discard(key)
+            return False
+        self.pending_changed.emit(key, True)
+        return True
+
+    def request_start_profile(self, manager, profile):
+        """Launch one saved profile on the existing bounded lifecycle worker."""
+        if self._shutdown:
+            return False
+        profile_id = str(profile.get("id") or "")
+        app_id = self._app_id(manager)
+        if not app_id or not profile_id:
+            return False
+        key = f"{app_id}:profile:{profile_id}"
+        if key in self._pending or app_id in self._pending:
+            return False
+        start = getattr(getattr(manager, "controller", None), "start_app", None)
+        if not callable(start):
+            return False
+        args = list(profile.get("args") or [])
+        self._pending.add(key)
+        accepted = self._ensure_executor().submit(
+            key,
+            lambda current=manager, values=args: current.controller.start_app(
+                current.name, wait_for_ready=False, args_override=values
+            ),
+        )
+        if not accepted:
+            self._pending.discard(key)
+            return False
+        self.pending_changed.emit(key, True)
+        return True
+
+    def request_recover(self, manager, run_id):
+        """Queue an explicit, user-confirmed orphan recovery for one run."""
+        if self._shutdown:
+            return False
+        recover = getattr(manager, "recover_orphaned_run", None)
+        if not callable(recover) or not str(run_id or ""):
+            return False
+        key = self._target_key(manager, run_id=run_id)
+        app_id = self._app_id(manager)
+        if key in self._pending or app_id in self._pending:
+            return False
+        self._pending.add(key)
+        accepted = self._ensure_executor().submit(
+            key,
+            lambda current=manager, selected=run_id: current.recover_orphaned_run(selected),
+        )
         if not accepted:
             self._pending.discard(key)
             return False

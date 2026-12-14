@@ -75,7 +75,7 @@ class RecoveredRuntimeInfoTests(unittest.TestCase):
 
             info = session.get_info("history")
 
-            self.assertEqual(info["status"], "STOPPED")
+            self.assertEqual(info["status"], "FAILED")
             self.assertEqual(info["run_id"], "new-run")
             self.assertEqual(info["pid"], 4321)
             self.assertEqual(info["stdout_path"], str(root / "new.out.log"))
@@ -363,8 +363,8 @@ class RecoveredUiStateTests(unittest.TestCase):
             ("STOPPED", False, True, False),
             ("STARTING", True, True, True),
             ("RUNNING", True, True, True),
-            ("STOPPING", True, True, True),
-            ("ORPHANED", True, True, False),
+            ("STOPPING", True, False, True),
+            ("ORPHANED", True, False, False),
             ("STOPPED", True, True, False),
         ]
         for status, multi_run, start_enabled, stop_enabled in cases:
@@ -416,8 +416,7 @@ class RecoveredUiStateTests(unittest.TestCase):
             captions = {
                 widget.btn_start: "Start",
                 widget.btn_stop: "Stop",
-                widget.btn_ologs: "O.Logs",
-                widget.btn_elogs: "E.Logs",
+                widget.btn_logs: "Logs",
             }
             for button, caption in captions.items():
                 self.assertEqual(button.text(), caption)
