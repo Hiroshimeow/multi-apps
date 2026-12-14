@@ -679,6 +679,8 @@ class SubprocessSessionTests(unittest.TestCase):
 
             self.assertFalse(success, message)
             self.assertIn("retry timeout", message)
+            from lib.runtime.stop_signal import stop_signal_path
+            self.assertFalse(stop_signal_path(session.runtime_dir, record.run_id).exists())
             self.assertEqual(
                 session.registry.load(record.run_id).state,
                 "orphaned",

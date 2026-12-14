@@ -71,6 +71,21 @@ def _force_tree(root, root_created_at, timeout):
         return False, f"Could not terminate verified run: {exc}"
 
 
+def keeper_identity_is_verified(record) -> bool:
+    """Check both PID identity and this precise run's keeper command line."""
+    keeper = _verified_process(record.keeper_pid, record.keeper_created_at)
+    if keeper is None:
+        return False
+    try:
+        parts = keeper.cmdline()
+    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+        return False
+    return (
+        any("lib.runtime.process_keeper" in str(part) for part in parts)
+        and str(record.run_id) in parts
+    )
+
+
 def release_verified_orphan(record, *, timeout=5.0):
     """Explicit user-initiated repair for orphaned *Windows* runs only.
 

@@ -12,7 +12,7 @@ from ..runtime.models import RUN_STATES, RunRecord
 from ..runtime.command_preflight import missing_windows_executable
 from ..runtime.process_client import ProcessClient
 from ..runtime.process_identity import process_matches
-from ..runtime.orphan_recovery import release_verified_orphan
+from ..runtime.orphan_recovery import release_verified_orphan, keeper_identity_is_verified
 from ..runtime.stop_signal import request_stop_signal
 from ..runtime.registry import RuntimeRegistry
 
@@ -326,7 +326,12 @@ class SubprocessSessionManager(BaseSessionManager):
             requested.append(requested_record)
 
         if requested:
-            max_timeout = max(rec.close_timeout for rec in requested) + 5.0
+            # Shutdown is normally immediate, but on a busy Windows host a
+            # keeper can be closing its Job Object and committing its final
+            # registry state after the child tree has already exited.
+            # Leave a bounded extra grace window instead of claiming Stop
+            # failed solely because the keeper is still finalizing.
+            max_timeout = max(rec.close_timeout for rec in requested) + 9.0
             deadline = time.monotonic() + max_timeout
             pending = {rec.run_id: rec for rec in requested}
             while pending and time.monotonic() < deadline:
@@ -404,7 +409,7 @@ class SubprocessSessionManager(BaseSessionManager):
                 # identity was verified above. Let its own monitor consume a
                 # per-run stop marker rather than marking it Orphaned or
                 # killing by process image name.
-                if os.name == "nt":
+                if os.name == "nt" and keeper_identity_is_verified(current):
                     try:
                         request_stop_signal(self.runtime_dir, current.run_id)
                     except OSError as marker_error:
