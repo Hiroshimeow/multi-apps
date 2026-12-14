@@ -149,6 +149,29 @@ class LifecycleCommandController(QObject):
         self.pending_changed.emit(key, True)
         return True
 
+    def request_restart(self, manager, run_id):
+        """Queue a deduplicated restart for exactly one persisted run."""
+        if self._shutdown:
+            return False
+        target_id = str(run_id or "").strip()
+        restart = getattr(manager, "restart_run", None)
+        if not target_id or not callable(restart):
+            return False
+        key = self._target_key(manager, run_id=target_id)
+        app_id = self._app_id(manager)
+        if not key or key in self._pending or app_id in self._pending:
+            return False
+        self._pending.add(key)
+        accepted = self._ensure_executor().submit(
+            key,
+            lambda current=manager, target=target_id: current.restart_run(target),
+        )
+        if not accepted:
+            self._pending.discard(key)
+            return False
+        self.pending_changed.emit(key, True)
+        return True
+
     def request_stop_all(self, managers):
         accepted = 0
         seen = set()

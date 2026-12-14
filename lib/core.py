@@ -120,6 +120,58 @@ class AppController:
         print_error(f"Failed to start '{app['name']}': {message}")
         return False
 
+    def restart_run(self, app_name, run_id):
+        """Restart one recorded run using its persisted command and runtime settings."""
+        app = self.config_manager.get_app(app_name) or self.config_manager.get_app_by_id(
+            app_name
+        )
+        if not app:
+            print_warning(
+                f"Could not restart run '{run_id}': app not found."
+            )
+            return False
+        if not isinstance(self.session_manager, SubprocessSessionManager):
+            print_warning("Per-run restart is only supported in subprocess mode.")
+            return False
+
+        record = self.session_manager.registry.load(str(run_id))
+        expected_app_id = str(app.get("id") or app["name"])
+        if record is None or record.app_id != expected_app_id:
+            print_warning(
+                f"Could not restart run '{run_id}': run does not belong to "
+                f"'{app['name']}'."
+            )
+            return False
+
+        stopped, message = self.session_manager.stop_run(record.run_id)
+        if not stopped:
+            print_warning(f"Could not restart '{app['name']}': {message}")
+            return False
+
+        runtime_config = dict(app)
+        runtime_config.update(
+            path=record.path,
+            command=record.command,
+            args=list(record.args),
+            environment=record.environment,
+            close_timeout=record.close_timeout,
+            multi_run=bool(app.get("multi_run", False)),
+        )
+        try:
+            runner = CommandRunner(runtime_config, self.config["global"])
+            success, start_message = self.session_manager.start(
+                runner,
+                wait_for_ready=False,
+            )
+        except Exception as exc:
+            print_error(f"Error restarting '{app['name']}': {exc}")
+            return False
+        if success:
+            print_success(f"Restarted '{app['name']}': {start_message}")
+            return True
+        print_error(f"Failed to restart '{app['name']}': {start_message}")
+        return False
+
     def stop_run(self, run_id):
         stop_run_fn = getattr(self.session_manager, "stop_run", None)
         if not callable(stop_run_fn):

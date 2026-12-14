@@ -177,11 +177,27 @@ class AppContextPopupTests(unittest.TestCase):
             self.assertTrue(popup.isVisible())
             self.assertEqual(popup.run_button.text(), "Run with terminal")
             self.assertEqual(popup.terminal_button.text(), "Open terminal here")
+            self.assertEqual(popup.restart_button.text(), "Restart")
 
             QTest.mouseClick(popup.run_button, Qt.MouseButton.LeftButton)
             QApplication.processEvents()
             run_callback.assert_called_once_with()
             open_callback.assert_not_called()
+            self.assertFalse(popup.isVisible())
+
+            restart_callback = MagicMock()
+            popup.show_actions(
+                QPoint(400, 300),
+                run_callback=run_callback,
+                run_enabled=True,
+                terminal_callback=open_callback,
+                terminal_enabled=True,
+                restart_callback=restart_callback,
+                restart_enabled=True,
+            )
+            QTest.mouseClick(popup.terminal_button, Qt.MouseButton.LeftButton)
+            QApplication.processEvents()
+            open_callback.assert_called_once_with()
             self.assertFalse(popup.isVisible())
 
             popup.show_actions(
@@ -190,10 +206,12 @@ class AppContextPopupTests(unittest.TestCase):
                 run_enabled=True,
                 terminal_callback=open_callback,
                 terminal_enabled=True,
+                restart_callback=restart_callback,
+                restart_enabled=True,
             )
-            QTest.mouseClick(popup.terminal_button, Qt.MouseButton.LeftButton)
+            QTest.mouseClick(popup.restart_button, Qt.MouseButton.LeftButton)
             QApplication.processEvents()
-            open_callback.assert_called_once_with()
+            restart_callback.assert_called_once_with()
             self.assertFalse(popup.isVisible())
         finally:
             popup.deleteLater()

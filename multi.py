@@ -222,6 +222,8 @@ class AppManager:
         self.run_id = str(run_id) if run_id else None
         self.instance_index = int(instance_index) if instance_index is not None else None
         self.instance_status = dict(instance_status) if isinstance(instance_status, dict) else None
+        self.active_run_id = None
+        self.active_run_status = None
 
     def for_instance(self, run_info: dict, instance_index: int) -> "AppManager":
         """Create an instance-bound AppManager for a single active multi_run process."""
@@ -239,6 +241,12 @@ class AppManager:
     @property
     def app_id(self):
         return str(self.app_config.get("id") or self.name)
+
+    def context_run_id(self):
+        return self.run_id or self.active_run_id
+
+    def context_run_status(self):
+        return self.instance_status or self.active_run_status or {}
 
     @property
     def target_id(self):
@@ -287,6 +295,13 @@ class AppManager:
             kwargs["args_override"] = args_override
         success = self.controller.start_app(self.name, **kwargs)
         return success, "Started" if success else "Failed"
+
+    def restart_run(self, run_id: str):
+        """Restart one run with its stored command, arguments and working directory."""
+        restart_fn = getattr(self.controller, "restart_run", None)
+        if callable(restart_fn):
+            return restart_fn(self.name, run_id)
+        return False
 
     def stop_run(self, run_id: str):
         """Stop a specific instance of this app by run_id."""
@@ -671,7 +686,15 @@ class SystemTrayApp(QSystemTrayIcon):
                 else {"status": "STOPPED", "instances": 0}
             )
             runs = app_status.get("runs") or []
-            if manager.app_config.get("multi_run", False) and len(runs) >= 2:
+            manager.active_run_id = None
+            manager.active_run_status = None
+            if len(runs) == 1:
+                manager.active_run_id = str(runs[0].get("run_id") or "") or None
+                manager.active_run_status = dict(runs[0])
+                merged_status = dict(app_status)
+                merged_status.setdefault("run_id", manager.active_run_id)
+                row_specs.append((manager, merged_status))
+            elif manager.app_config.get("multi_run", False) and len(runs) >= 2:
                 for idx, run_info in enumerate(runs, start=1):
                     instance_mgr = manager.for_instance(run_info, idx)
                     row_specs.append((instance_mgr, dict(run_info)))
@@ -802,6 +825,8 @@ class SystemTrayApp(QSystemTrayIcon):
 
     def show_app_context(self, manager, global_pos):
         status = manager.terminal_status()
+        context_run_id = manager.context_run_id()
+        context_run_status = manager.context_run_status()
         self.app_context_popup.show_actions(
             global_pos,
             run_callback=lambda current=manager: self._run_with_terminal(current),
@@ -810,6 +835,22 @@ class SystemTrayApp(QSystemTrayIcon):
             terminal_callback=lambda current=manager: self._open_terminal(current),
             terminal_enabled=status.ok,
             terminal_tooltip=status.message,
+            restart_callback=lambda current=manager: self._restart_run(current),
+            restart_enabled=(
+                bool(context_run_id)
+                and self.lifecycle_controller is not None
+                and context_run_status.get("status")
+                in {"STARTING", "RUNNING", "STOPPING"}
+                and not self.lifecycle_controller.is_pending(
+                    f"{manager.app_id}:{context_run_id}",
+                    app_id=manager.app_id,
+                )
+            ),
+            restart_tooltip=(
+                "Restart this exact run with its saved command and working directory"
+                if context_run_id
+                else "No active run to restart"
+            ),
         )
         self._sync_transient_activity()
 
@@ -821,6 +862,18 @@ class SystemTrayApp(QSystemTrayIcon):
                 f"{manager.name}: {result.message}",
                 QSystemTrayIcon.MessageIcon.Warning,
                 5000,
+            )
+
+    def _restart_run(self, manager):
+        run_id = manager.context_run_id()
+        if not run_id or self.lifecycle_controller is None:
+            return
+        if not self.lifecycle_controller.request_restart(manager, run_id):
+            self.showMessage(
+                "Restart unavailable",
+                f"{manager.name}: another lifecycle action is pending or this run cannot be restarted.",
+                QSystemTrayIcon.MessageIcon.Warning,
+                4000,
             )
 
     def _open_terminal(self, manager):

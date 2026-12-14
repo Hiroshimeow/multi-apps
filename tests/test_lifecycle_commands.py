@@ -120,5 +120,38 @@ class LifecycleCommandControllerTests(unittest.TestCase):
             controller.shutdown()
 
 
+class RestartManager:
+    app_id = "demo"
+    name = "Demo"
+
+    def __init__(self):
+        self.calls = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def restart_run(self, run_id):
+        self.calls.append(run_id)
+        self.started.set()
+        self.release.wait(timeout=2)
+        return True
+
+
+class LifecycleRestartTests(unittest.TestCase):
+    def test_restart_is_targeted_deduplicated_and_nonblocking(self):
+        controller = LifecycleCommandController()
+        manager = RestartManager()
+        try:
+            self.assertTrue(controller.request_restart(manager, "run-a"))
+            self.assertFalse(controller.request_restart(manager, "run-a"))
+            self.assertTrue(manager.started.wait(timeout=1))
+            self.assertTrue(controller.is_pending("demo:run-a"))
+            self.assertEqual(manager.calls, ["run-a"])
+            manager.release.set()
+            self.assertTrue(wait_until(lambda: not controller.is_pending("demo:run-a")))
+        finally:
+            manager.release.set()
+            controller.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

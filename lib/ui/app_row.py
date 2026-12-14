@@ -284,7 +284,10 @@ class AppControlWidget(QWidget):
         key_str = str(pending_key)
         app_id = str(self.manager.app_id)
         target_id = getattr(self, "target_id", app_id)
-        if key_str in {app_id, target_id}:
+        active_run_id = getattr(self.manager, "active_run_id", None)
+        if key_str in {app_id, target_id} or (
+            active_run_id and key_str == f"{app_id}:{active_run_id}"
+        ):
             self.update_ui()
 
     def shutdown(self):
@@ -321,8 +324,11 @@ class AppControlWidget(QWidget):
 
     def apply_status(self, status_info):
         self._status_info = dict(status_info or {"status": "STOPPED", "instances": 0})
-        if hasattr(self.manager, "instance_status") and getattr(self, "run_id", None):
+        if getattr(self, "run_id", None):
             self.manager.instance_status = self._status_info
+        active_run_id = getattr(self.manager, "active_run_id", None)
+        if active_run_id and str(self._status_info.get("run_id") or "") == active_run_id:
+            self.manager.active_run_status = self._status_info
         self.update_ui()
 
     def update_ui(self, status_info=None):
@@ -346,14 +352,23 @@ class AppControlWidget(QWidget):
         multi_run = self.manager.app_config.get("multi_run", False)
         lifecycle_controller = getattr(self, "lifecycle_controller", None)
         target_id = getattr(self, "target_id", self.manager.app_id)
+        active_run_id = getattr(self.manager, "active_run_id", None)
+        lifecycle_target = (
+            f"{self.manager.app_id}:{active_run_id}"
+            if active_run_id
+            else target_id
+        )
         pending = (
             lifecycle_controller is not None
-            and lifecycle_controller.is_pending(target_id, app_id=self.manager.app_id)
+            and lifecycle_controller.is_pending(
+                lifecycle_target,
+                app_id=self.manager.app_id,
+            )
         )
         if pending:
-            self.lbl_status.setText("Stopping...")
+            self.lbl_status.setText("Working...")
             self.lbl_status.setStyleSheet("color: #c58b00;")
-            self.lbl_status.setToolTip("Stop request is running in the background")
+            self.lbl_status.setToolTip("Lifecycle action is running in the background")
         controllable = status in {"STARTING", "RUNNING", "STOPPING"}
         self.btn_stop.setEnabled(controllable and not pending)
         self.btn_start.setEnabled((status == "STOPPED" or multi_run) and not pending)
