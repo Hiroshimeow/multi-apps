@@ -137,6 +137,30 @@ class HotIndexTests(unittest.TestCase):
                 {f"app-{index}": f"run-{index}" for index in range(4)},
             )
 
+    def test_updating_one_of_100_siblings_does_not_read_all_siblings(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            registry = RuntimeRegistry(Path(temp_dir) / ".runtime")
+            base = datetime.now(timezone.utc) - timedelta(minutes=3)
+            for number in range(100):
+                registry._save_unlocked(
+                    self._record(
+                        "shared-app", f"run-{number:03d}", state="running",
+                        created_at=(base + timedelta(seconds=number)).isoformat(),
+                    )
+                )
+            registry.rebuild_hot_index()
+            with patch.object(registry, "load", wraps=registry.load) as load:
+                registry.update("run-050", state="running", root_pid=1234)
+                self.assertLessEqual(
+                    load.call_count, 3,
+                    "one child status update must not reread every sibling under the global lock",
+                )
+            index = registry.read_hot_index()
+            self.assertEqual(
+                index["active"]["shared-app"],
+                [f"run-{number:03d}" for number in range(100)],
+            )
+
     def test_normal_indexed_read_opens_only_referenced_records(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             registry = RuntimeRegistry(Path(temp_dir) / ".runtime")

@@ -17,6 +17,7 @@ from .ipc import create_listener, ipc_address
 from .models import RunRecord
 from .process_identity import get_process_created_at
 from .registry import RuntimeRegistry
+from .stop_signal import stop_signal_path
 
 
 def build_child_environment(parent_env=None, mode="app"):
@@ -277,6 +278,12 @@ class ProcessKeeper:
             self._close_logs()
             if self.job is not None:
                 self.job.close()
+            # A unique run_id owns this request marker; never leave it around
+            # after the corresponding keeper exits.
+            try:
+                stop_signal_path(self.runtime_dir, self.run_id).unlink()
+            except FileNotFoundError:
+                pass
 
     def _open_logs(self) -> None:
         Path(self.record.stdout_path).parent.mkdir(parents=True, exist_ok=True)
@@ -375,7 +382,9 @@ class ProcessKeeper:
     def _monitor(self) -> int:
         assert self.process is not None
         while True:
-            if self.stop_requested.is_set():
+            if self.stop_requested.is_set() or stop_signal_path(
+                self.runtime_dir, self.run_id
+            ).exists():
                 return self._stop_managed_process("requested")
 
             if not self._managed_tree_alive():

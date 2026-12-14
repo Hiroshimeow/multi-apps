@@ -13,6 +13,7 @@ from ..runtime.command_preflight import missing_windows_executable
 from ..runtime.process_client import ProcessClient
 from ..runtime.process_identity import process_matches
 from ..runtime.orphan_recovery import release_verified_orphan
+from ..runtime.stop_signal import request_stop_signal
 from ..runtime.registry import RuntimeRegistry
 
 ACTIVE_STATES = frozenset({"starting", "running", "stopping"})
@@ -398,6 +399,18 @@ class SubprocessSessionManager(BaseSessionManager):
                 if time.monotonic() < deadline:
                     time.sleep(STOP_IPC_RETRY_INTERVAL)
                     continue
+                # Windows named pipes can temporarily be unavailable during
+                # many concurrent startup/registry writes. This exact keeper
+                # identity was verified above. Let its own monitor consume a
+                # per-run stop marker rather than marking it Orphaned or
+                # killing by process image name.
+                if os.name == "nt":
+                    try:
+                        request_stop_signal(self.runtime_dir, current.run_id)
+                    except OSError as marker_error:
+                        last_error = marker_error
+                    else:
+                        return current, None
                 self._transition_after_uncontrollable_stop(current)
                 return None, (
                     "verified keeper did not expose Stop IPC before the retry timeout: "

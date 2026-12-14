@@ -442,26 +442,34 @@ class RuntimeRegistry:
         index: dict[str, Any],
         record: RunRecord,
     ) -> None:
-        active = [
-            run_id
-            for run_id in index["active"].get(record.app_id, [])
-            if run_id != record.run_id
-        ]
+        existing = index["active"].get(record.app_id, [])
+        active = [run_id for run_id in existing if run_id != record.run_id]
         if record.state in _HOT_ACTIVE_STATES:
-            active.append(record.run_id)
-        if len(active) == 1 and active[0] == record.run_id:
-            index["active"][record.app_id] = active
-        elif active:
-            loaded = {
-                run_id: (record if run_id == record.run_id else self.load(run_id))
-                for run_id in active
-            }
-            active = [run_id for run_id in active if loaded.get(run_id) is not None]
-            active.sort(key=lambda run_id: self._record_key(loaded[run_id]))
-            if active:
-                index["active"][record.app_id] = active
+            # The index is maintained in creation order. Updating an existing
+            # run does not change its creation timestamp, so preserve its slot
+            # instead of reopening and sorting ALL sibling records. With 100
+            # multi_run children the old path performed O(N) disk reads while
+            # holding one global index lock on EVERY keeper transition.
+            if record.run_id in existing:
+                position = existing.index(record.run_id)
+                active.insert(min(position, len(active)), record.run_id)
+            elif not active:
+                active = [record.run_id]
             else:
-                index["active"].pop(record.app_id, None)
+                newest = self.load(active[-1])
+                if newest is not None and self._record_key(newest) <= self._record_key(record):
+                    active.append(record.run_id)
+                else:
+                    # Rare historical insertion or stale reference: use the
+                    # conservative full sort and remove missing records.
+                    loaded = {rid: self.load(rid) for rid in active}
+                    loaded[record.run_id] = record
+                    active = sorted(
+                        (rid for rid in [*active, record.run_id] if loaded.get(rid) is not None),
+                        key=lambda rid: self._record_key(loaded[rid]),
+                    )
+        if active:
+            index["active"][record.app_id] = active
         else:
             index["active"].pop(record.app_id, None)
 
